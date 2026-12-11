@@ -1,21 +1,16 @@
 package org.svaira.browser;
 
-import android.app.PendingIntent;
+import android.app.DownloadManager;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.PackageInfo;
-import android.content.pm.PackageInstaller;
 import android.net.Uri;
-import android.os.Build;
-import android.provider.Settings;
+import android.os.Environment;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
-import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -23,20 +18,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Checks GitHub Releases for newer Svaira APK builds and installs updates via Android PackageInstaller.
+ * Checks GitHub Releases for newer Svaira APK builds and queues downloads via system DownloadManager.
  */
 final class AppUpdater {
 
     static final String REPO_LATEST_API = "https://api.github.com/repos/githubuser45566/svaira-browser/releases/latest";
-    static final String ACTION_INSTALL_STATUS = "org.svaira.browser.INSTALL_UPDATE_STATUS";
 
     interface CheckCallback {
         void onResult(JSONObject result);
-    }
-
-    interface InstallCallback {
-        void onProgress(int percent, String statusMessage);
-        void onComplete(boolean launchedInstaller, String message);
     }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -150,84 +139,29 @@ final class AppUpdater {
         });
     }
 
-    void downloadAndInstallApk(final Context ctx, final String apkUrl, final InstallCallback cb) {
-        if (apkUrl == null || (!apkUrl.startsWith("https://") && !apkUrl.startsWith("http://"))) {
-            cb.onComplete(false, "No valid APK download URL found in release.");
-            return;
+    String enqueueApkDownload(Context ctx, String apkUrl, String versionLabel) {
+        if (ctx == null || apkUrl == null || (!apkUrl.startsWith("https://") && !apkUrl.startsWith("http://"))) {
+            return "";
         }
-        if (Build.VERSION.SDK_INT >= 26 && !ctx.getPackageManager().canRequestPackageInstalls()) {
-            try {
-                Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + ctx.getPackageName()));
-                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(permIntent);
-            } catch (Exception ignored) {}
-            cb.onComplete(false, "Allow 'Install unknown apps' for Svaira, then tap Install Update again.");
-            return;
+        try {
+            String safeVer = (versionLabel == null || versionLabel.trim().isEmpty())
+                    ? "latest" : versionLabel.trim().replaceAll("[^0-9A-Za-z._-]", "");
+            String fileName = "Svaira-" + safeVer + ".apk";
+            DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return "";
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(apkUrl));
+            req.setMimeType("application/vnd.android.package-archive");
+            req.setTitle(fileName);
+            req.setDescription("Svaira release update download");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+            dm.enqueue(req);
+            AppLogger.log("Updater", "Queued update APK via DownloadManager: " + fileName);
+            return fileName;
+        } catch (Exception e) {
+            AppLogger.log("Updater", "DownloadManager enqueue failed: " + e.getMessage());
+            return "";
         }
-
-        executor.execute(() -> {
-            HttpURLConnection conn = null;
-            PackageInstaller.Session session = null;
-            try {
-                cb.onProgress(5, "Connecting to release download...");
-                AppLogger.log("Updater", "Downloading APK update: " + apkUrl);
-                conn = openGetWithRedirects(apkUrl, 25000, false);
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) {
-                    cb.onComplete(false, "Download failed (HTTP " + code + ")");
-                    return;
-                }
-                long totalLen = conn.getContentLengthLong();
-                PackageInstaller pi = ctx.getPackageManager().getPackageInstaller();
-                PackageInstaller.SessionParams params =
-                        new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-                params.setAppPackageName(ctx.getPackageName());
-                int sessionId = pi.createSession(params);
-                session = pi.openSession(sessionId);
-
-                try (InputStream in = conn.getInputStream();
-                     OutputStream out = session.openWrite("svaira_update.apk", 0, totalLen > 0 ? totalLen : -1)) {
-                    byte[] buf = new byte[16384];
-                    long readTotal = 0;
-                    int lastPct = 5;
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        out.write(buf, 0, n);
-                        readTotal += n;
-                        if (totalLen > 0) {
-                            int pct = (int) Math.min(98, (readTotal * 95L) / totalLen);
-                            if (pct >= lastPct + 5) {
-                                lastPct = pct;
-                                cb.onProgress(pct, "Downloading update (" + pct + "%)...");
-                            }
-                        }
-                    }
-                    session.fsync(out);
-                }
-
-                Intent statusIntent = new Intent(ACTION_INSTALL_STATUS).setPackage(ctx.getPackageName());
-                int pFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= 31) {
-                    // 0x02000000 = PendingIntent.FLAG_MUTABLE (API 31+ constant absent from API 30 compile jar); required by PackageInstaller
-                    pFlags |= 0x02000000;
-                }
-                PendingIntent callbackPi = PendingIntent.getBroadcast(ctx, sessionId, statusIntent, pFlags);
-                cb.onProgress(100, "Launching Android package installer...");
-                session.commit(callbackPi.getIntentSender());
-                session = null;
-                AppLogger.log("Updater", "PackageInstaller session committed cleanly");
-                cb.onComplete(true, "Installer prompt launched.");
-            } catch (Exception e) {
-                if (session != null) {
-                    try { session.abandon(); } catch (Exception ignored) {}
-                }
-                AppLogger.log("Updater", "Update install failed: " + e.getMessage());
-                cb.onComplete(false, "Update failed: " + (e.getMessage() != null ? e.getMessage() : "Error"));
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
-        });
     }
 
     private static HttpURLConnection openGetWithRedirects(String startUrl, int timeoutMs, boolean isApi) throws Exception {

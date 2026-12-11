@@ -128,31 +128,6 @@ public class MainActivity extends Activity {
         }
     };
 
-    private final BroadcastReceiver updateInstallReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            if (intent == null || !AppUpdater.ACTION_INSTALL_STATUS.equals(intent.getAction())) return;
-            int status = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -1);
-            String msg = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
-            if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                Intent confirmIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirmIntent != null) {
-                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(confirmIntent);
-                    AppLogger.log("Updater", "Opened system install confirmation prompt");
-                }
-            } else if (status == android.content.pm.PackageInstaller.STATUS_SUCCESS) {
-                Toast.makeText(MainActivity.this, "Svaira updated!", Toast.LENGTH_SHORT).show();
-                AppLogger.log("Updater", "Update installed successfully");
-            } else {
-                String err = (msg != null && !msg.isEmpty()) ? msg : ("Install status " + status);
-                AppLogger.log("Updater", "Install status: " + err);
-                Toast.makeText(MainActivity.this, "Update status: " + err, Toast.LENGTH_LONG).show();
-                emitUiEvent("window.onAppUpdateProgress && window.onAppUpdateProgress(0," + JSONObject.quote(err) + ");");
-            }
-        }
-    };
-
     private final BroadcastReceiver bgMediaReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -327,16 +302,13 @@ public class MainActivity extends Activity {
         IntentFilter bgFilter = new IntentFilter();
         bgFilter.addAction(BackgroundMediaService.BROADCAST_TOGGLE);
         bgFilter.addAction(BackgroundMediaService.BROADCAST_STOP);
-        IntentFilter updFilter = new IntentFilter(AppUpdater.ACTION_INSTALL_STATUS);
         if (Build.VERSION.SDK_INT >= 33) {
             // 0x2 = Context.RECEIVER_EXPORTED, 0x4 = Context.RECEIVER_NOT_EXPORTED (absent from API 30 compile jar)
             registerReceiver(downloadReceiver, dlFilter, 2);
             registerReceiver(bgMediaReceiver, bgFilter, 4);
-            registerReceiver(updateInstallReceiver, updFilter, 4);
         } else {
             registerReceiver(downloadReceiver, dlFilter);
             registerReceiver(bgMediaReceiver, bgFilter);
-            registerReceiver(updateInstallReceiver, updFilter);
         }
 
         boolean defaultBgPlay = getSharedPreferences(PREF_SETTINGS, MODE_PRIVATE).getBoolean("background_play", false);
@@ -1133,7 +1105,6 @@ public class MainActivity extends Activity {
         mediaPollHandler.removeCallbacks(mediaPollRunnable);
         try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(bgMediaReceiver); } catch (Exception ignored) {}
-        try { unregisterReceiver(updateInstallReceiver); } catch (Exception ignored) {}
         BackgroundMediaService.stopService(this);
         if (appUpdater != null) appUpdater.destroy();
         if (aiClient != null) aiClient.cancelAll();
@@ -1337,18 +1308,19 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void installAppUpdate(String apkUrl) {
-            appUpdater.downloadAndInstallApk(MainActivity.this, apkUrl, new AppUpdater.InstallCallback() {
-                @Override
-                public void onProgress(int percent, String statusMessage) {
-                    emitUiEvent("window.onAppUpdateProgress && window.onAppUpdateProgress("
-                            + percent + "," + JSONObject.quote(statusMessage) + ");");
-                }
-
-                @Override
-                public void onComplete(boolean launchedInstaller, String message) {
-                    emitUiEvent("window.onAppUpdateProgress && window.onAppUpdateProgress("
-                            + (launchedInstaller ? 100 : 0) + "," + JSONObject.quote(message) + ");");
+        public void downloadAppUpdate(final String apkUrl, final String releaseUrl, final String versionLabel) {
+            runOnUiThread(() -> {
+                String queuedFile = appUpdater.enqueueApkDownload(MainActivity.this, apkUrl, versionLabel);
+                if (!queuedFile.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Downloading " + queuedFile + " to Downloads", Toast.LENGTH_LONG).show();
+                    emitUiEvent("window.onAppUpdateProgress && window.onAppUpdateProgress(100,"
+                            + JSONObject.quote("Downloading " + queuedFile + " — tap notification when complete.") + ");");
+                } else if (releaseUrl != null && !releaseUrl.isEmpty()) {
+                    navigateActiveTab(releaseUrl);
+                    closePanelView();
+                } else {
+                    emitUiEvent("window.onAppUpdateProgress && window.onAppUpdateProgress(0,"
+                            + JSONObject.quote("Could not start update download.") + ");");
                 }
             });
         }

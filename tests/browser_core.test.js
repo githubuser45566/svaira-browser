@@ -194,10 +194,11 @@ test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App Gi
     assert.ok(mainJava.includes('6000L'));
     assert.ok(cosmeticsJs.includes('__svairaSweepAds') && cosmeticsJs.includes('#movie_player'));
 
-    assert.ok(manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES'));
-    assert.ok(updaterJava.includes('PackageInstaller') && updaterJava.includes('releases/latest'));
-    assert.ok(updaterJava.includes('isNewerVersion') && updaterJava.includes('0x02000000'));
-    assert.ok(mainJava.includes('checkForAppUpdate') && mainJava.includes('installAppUpdate'));
+    assert.ok(!manifest.includes('REQUEST_INSTALL_PACKAGES'), 'Avoid Play Protect high-risk self-install permission');
+    assert.ok(!updaterJava.includes('PackageInstaller'), 'Use DownloadManager instead of PackageInstaller');
+    assert.ok(updaterJava.includes('DownloadManager') && updaterJava.includes('releases/latest'));
+    assert.ok(updaterJava.includes('isNewerVersion'));
+    assert.ok(mainJava.includes('checkForAppUpdate') && mainJava.includes('downloadAppUpdate'));
     assert.ok(panelHtml.includes('id="btnCheckUpdate"') && panelHtml.includes('id="btnInstallUpdate"'));
     assert.ok(panelJs.includes('triggerUpdateCheck') && panelJs.includes('onAppUpdateChecked'));
 });

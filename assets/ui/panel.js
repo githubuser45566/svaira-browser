@@ -592,6 +592,8 @@
     }
 
     var latestUpdateApkUrl = '';
+    var latestUpdateReleaseUrl = '';
+    var latestUpdateVersion = '';
     window.triggerUpdateCheck = function () {
         if (!bridge || !bridge.checkForAppUpdate) return;
         byId('updateStatusText').textContent = 'Checking GitHub Releases...';
@@ -617,13 +619,15 @@
             return;
         }
         latestUpdateApkUrl = res.apkUrl || '';
+        latestUpdateReleaseUrl = res.releaseUrl || '';
+        latestUpdateVersion = res.latestVersion || '';
         byId('updateStatusText').textContent = '⬆ New version available: v' + res.latestVersion;
         byId('updateStatusText').style.color = '#22d3ee';
         if (res.releaseNotes) {
             byId('updateNotesBox').textContent = res.releaseNotes;
             byId('updateNotesBox').style.display = 'block';
         }
-        byId('btnInstallUpdate').style.display = latestUpdateApkUrl ? 'inline-block' : 'none';
+        byId('btnInstallUpdate').style.display = (latestUpdateApkUrl || latestUpdateReleaseUrl) ? 'inline-block' : 'none';
     };
 
     window.onAppUpdateProgress = function (pct, msg) {
@@ -633,10 +637,10 @@
 
     byId('btnCheckUpdate').onclick = window.triggerUpdateCheck;
     byId('btnInstallUpdate').onclick = function () {
-        if (bridge && latestUpdateApkUrl) {
-            byId('updateStatusText').textContent = 'Starting update download...';
+        if (bridge && bridge.downloadAppUpdate && (latestUpdateApkUrl || latestUpdateReleaseUrl)) {
+            byId('updateStatusText').textContent = 'Starting download...';
             byId('updateStatusText').style.color = '#22d3ee';
-            bridge.installAppUpdate(latestUpdateApkUrl);
+            bridge.downloadAppUpdate(latestUpdateApkUrl, latestUpdateReleaseUrl, latestUpdateVersion);
         }
     };
 
