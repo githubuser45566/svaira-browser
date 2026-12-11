@@ -985,7 +985,8 @@ public class MainActivity extends Activity {
     private void updateAutoPipParams() {
         if (!isPipSupportedDevice()) return;
         BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
-        boolean autoEnter = customVideoView != null || (active != null && active.hasPlayingVideo);
+        boolean bgPlay = tabManager != null && (tabManager.isGlobalBackgroundPlay() || (active != null && active.backgroundPlay));
+        boolean autoEnter = !bgPlay && (customVideoView != null || (active != null && active.hasPlayingVideo));
         if (autoEnter == lastAutoPipFlag) return;
         lastAutoPipFlag = autoEnter;
         try {
@@ -1032,6 +1033,7 @@ public class MainActivity extends Activity {
         BrowserTabManager.BrowserTab active = tabManager.getActiveTab();
         if (active != null) tabManager.setTabBackgroundPlay(active.id, enabled);
         if (!enabled) BackgroundMediaService.stopService(this);
+        updateAutoPipParams();
         Toast.makeText(this, enabled ? "Background Play ON" : "Background Play OFF", Toast.LENGTH_SHORT).show();
         emitUiEvent("window.onTabsUpdated && window.onTabsUpdated()");
     }
@@ -1041,10 +1043,13 @@ public class MainActivity extends Activity {
         super.onUserLeaveHint();
         if (tabManager == null) return;
         BrowserTabManager.BrowserTab active = tabManager.getActiveTab();
+        boolean bgPlay = tabManager.isGlobalBackgroundPlay() || (active != null && active.backgroundPlay);
         boolean hasVideo = customVideoView != null || (active != null && active.hasPlayingVideo);
-        if (hasVideo && isPipSupportedDevice()) {
+        if (hasVideo && !bgPlay && isPipSupportedDevice()) {
             AppLogger.log("PiP", "Auto-entering PiP on user leave (video active)");
             enterPipMode();
+        } else if (hasVideo && bgPlay) {
+            AppLogger.log("PiP", "Skipping auto-PiP on user leave: Background Play enabled");
         }
     }
 
@@ -1276,7 +1281,10 @@ public class MainActivity extends Activity {
                 else if ("desktopMode".equals(flagName)) tabManager.setTabDesktopMode(t.id, value);
                 else if ("darkWeb".equals(flagName)) tabManager.setTabDarkWeb(t.id, value);
                 else if ("jsEnabled".equals(flagName)) tabManager.setTabJsEnabled(t.id, value);
-                else if ("backgroundPlay".equals(flagName)) tabManager.setTabBackgroundPlay(t.id, value);
+                else if ("backgroundPlay".equals(flagName)) {
+                    tabManager.setTabBackgroundPlay(t.id, value);
+                    updateAutoPipParams();
+                }
                 else db.saveSitePermissionFlag(t.url, flagName, value);
             });
         }

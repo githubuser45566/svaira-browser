@@ -188,9 +188,14 @@ test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App Gi
 
     const cosmeticsJs = fs.readFileSync(path.join(ROOT, 'assets/inject/ad_cosmetics.js'), 'utf8');
     assert.ok(adBlockJava.includes('Access-Control-Allow-Origin'));
+    assert.ok(adBlockJava.includes('Access-Control-Allow-Credentials'), 'Echo Origin with credentials allowed');
+    assert.ok(!adBlockJava.includes('&ctier=l&'), 'Do not block normal YouTube SABR ctier=L chunks');
+    assert.ok(adBlockJava.includes('/ytcs/adinteraction'), 'Block YouTube adinteraction telemetry');
+    assert.ok(tabMgrJava.includes('reqHeaders.get("Origin")'), 'Pass request Origin header to AdBlocker');
     assert.ok(loggerJava.includes('lastDedupeKey'));
     assert.ok(tabMgrJava.includes('doUpdateVisitedHistory') && tabMgrJava.includes('hasMediaElement'));
     assert.ok(mainJava.includes('setAutoEnterEnabled') && mainJava.includes('updateAutoPipParams'));
+    assert.ok(mainJava.includes('!bgPlay && (customVideoView != null'), 'Background Play takes precedence over Auto-PiP');
     assert.ok(mainJava.includes('6000L'));
     assert.ok(cosmeticsJs.includes('__svairaSweepAds') && cosmeticsJs.includes('#movie_player'));
 

@@ -241,13 +241,27 @@ final class BrowserTabManager {
                     return serveLocalAsset(uri.getPath());
                 }
                 String pageUrl = tab.url;
-                if ((pageUrl == null || START_PAGE_URL.equals(pageUrl)) && request.getRequestHeaders() != null) {
-                    String ref = request.getRequestHeaders().get("Referer");
+                Map<String, String> reqHeaders = request.getRequestHeaders();
+                if ((pageUrl == null || START_PAGE_URL.equals(pageUrl)) && reqHeaders != null) {
+                    String ref = reqHeaders.get("Referer");
                     if (ref != null && !ref.isEmpty()) pageUrl = ref;
                 }
                 if (tab.adBlockEnabled && !request.isForMainFrame() && adBlocker.shouldBlockRequest(uri, pageUrl)) {
                     tab.blockedCount = tab.blockedCounter.incrementAndGet();
-                    return adBlocker.blockedResponseFor(uri);
+                    String reqOrigin = reqHeaders != null ? reqHeaders.get("Origin") : null;
+                    if ((reqOrigin == null || reqOrigin.isEmpty()) && reqHeaders != null) {
+                        reqOrigin = reqHeaders.get("origin");
+                    }
+                    if ((reqOrigin == null || reqOrigin.isEmpty()) && pageUrl != null && !pageUrl.isEmpty() && !START_PAGE_URL.equals(pageUrl)) {
+                        try {
+                            Uri pUri = Uri.parse(pageUrl);
+                            if (pUri.getScheme() != null && pUri.getHost() != null) {
+                                reqOrigin = pUri.getScheme() + "://" + pUri.getHost()
+                                        + (pUri.getPort() > 0 ? ":" + pUri.getPort() : "");
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                    return adBlocker.blockedResponseFor(uri, reqOrigin);
                 }
                 return super.shouldInterceptRequest(view, request);
             }
