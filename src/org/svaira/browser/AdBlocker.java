@@ -13,8 +13,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -169,6 +171,14 @@ final class AdBlocker {
         return false;
     }
 
+    private static Map<String, String> blockedHeaders() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Svaira-Blocked", "1");
+        headers.put("Access-Control-Allow-Origin", "*");
+        headers.put("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        return Collections.unmodifiableMap(headers);
+    }
+
     WebResourceResponse blockedResponseFor(Uri uri) {
         String path = uri != null && uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
         if (path.endsWith(".js") || path.contains(".js?")) {
@@ -178,7 +188,7 @@ final class AdBlocker {
                     "UTF-8",
                     200,
                     "OK",
-                    Collections.singletonMap("X-Svaira-Blocked", "1"),
+                    blockedHeaders(),
                     new ByteArrayInputStream(js)
             );
         }
@@ -188,7 +198,7 @@ final class AdBlocker {
                     "UTF-8",
                     200,
                     "OK",
-                    Collections.singletonMap("X-Svaira-Blocked", "1"),
+                    blockedHeaders(),
                     new ByteArrayInputStream(new byte[0])
             );
         }
@@ -201,7 +211,7 @@ final class AdBlocker {
                 "UTF-8",
                 204,
                 "No Content",
-                Collections.singletonMap("X-Svaira-Blocked", "1"),
+                blockedHeaders(),
                 new ByteArrayInputStream(new byte[0])
         );
     }

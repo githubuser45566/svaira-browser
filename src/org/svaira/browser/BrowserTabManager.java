@@ -286,6 +286,20 @@ final class BrowserTabManager {
             }
 
             @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                if (url != null && !url.isEmpty()) {
+                    tab.url = url;
+                    if (!url.startsWith("https://app.local/")) {
+                        if (tab.adBlockEnabled) injectAssetScript(tab.webView, getAdCosmeticsJs());
+                        injectAssetScript(tab.webView, getMediaHelperJs());
+                        applyBgPlayJs(tab);
+                    }
+                    if (tab.id.equals(activeTabId)) callbacks.onActiveTabUpdated(tab);
+                }
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame() && error != null) {
                     AppLogger.log("WebView-Err", "Load error (" + error.getErrorCode() + "): "
@@ -310,8 +324,12 @@ final class BrowserTabManager {
                 if (cm != null && (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR
                         || cm.messageLevel() == ConsoleMessage.MessageLevel.WARNING)) {
                     String src = cm.sourceId() == null ? "" : cm.sourceId();
-                    if (!src.startsWith("https://app.local/")) {
-                        AppLogger.log("WebView-JS", "[" + cm.messageLevel() + "] " + cm.message()
+                    String msg = cm.message() == null ? "" : cm.message();
+                    if (!src.startsWith("https://app.local/")
+                            && !msg.contains("Permissions-Policy header: Unrecognized feature")
+                            && !msg.contains("was preloaded using link preload")
+                            && !msg.contains("Multiple readback operations using getImageData")) {
+                        AppLogger.log("WebView-JS", "[" + cm.messageLevel() + "] " + msg
                                 + " (" + src + ":" + cm.lineNumber() + ")");
                     }
                 }

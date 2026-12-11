@@ -82,6 +82,7 @@ public class MainActivity extends Activity {
     private SecretKeyStore keyStore;
     private AiClient aiClient;
     private ReadAloudController readAloud;
+    private AppUpdater appUpdater;
     private BrowserTabManager tabManager;
 
     private ProgressBar progressBar;
@@ -106,6 +107,7 @@ public class MainActivity extends Activity {
     private long lastBackPressMs = 0;
     private boolean panelVisible = false;
     private boolean inPipMode = false;
+    private boolean lastAutoPipFlag = false;
     private boolean suppressSuggestWatch = false;
     private final List<SuggestionItem> currentSuggestions = new ArrayList<>();
     private final Handler mediaPollHandler = new Handler(Looper.getMainLooper());
@@ -113,9 +115,34 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             if (tabManager != null) {
-                tabManager.refreshActiveTabMediaState(null);
+                tabManager.refreshActiveTabMediaState(() -> runOnUiThread(MainActivity.this::updateAutoPipParams));
             }
-            mediaPollHandler.postDelayed(this, 1800);
+            mediaPollHandler.postDelayed(this, 1000);
+        }
+    };
+
+    private final BroadcastReceiver updateInstallReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !AppUpdater.ACTION_INSTALL_STATUS.equals(intent.getAction())) return;
+            int status = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -1);
+            String msg = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
+            if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent confirmIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirmIntent != null) {
+                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(confirmIntent);
+                    AppLogger.log("Updater", "Opened system install confirmation prompt");
+                }
+            } else if (status == android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+                Toast.makeText(MainActivity.this, "Svaira updated!", Toast.LENGTH_SHORT).show();
+                AppLogger.log("Updater", "Update installed successfully");
+            } else {
+                String err = (msg != null && !msg.isEmpty()) ? msg : ("Install status " + status);
+                AppLogger.log("Updater", "Install status: " + err);
+                Toast.makeText(MainActivity.this, "Update status: " + err, Toast.LENGTH_LONG).show();
+                emitUiEvent("window.onAppUpdateProgress && window.onAppUpdateProgress(0," + JSONObject.quote(err) + ");");
+            }
         }
     };
 
@@ -184,6 +211,7 @@ public class MainActivity extends Activity {
         AppLogger.log("AdBlock", "Loaded " + adBlocker.getFilterHostCount() + " host rules");
         keyStore = new SecretKeyStore(this);
         aiClient = new AiClient();
+        appUpdater = new AppUpdater();
         readAloud = new ReadAloudController(this, (playing, index, total, rate) -> runOnUiThread(() ->
                 emitUiEvent("window.onTtsState && window.onTtsState(" + playing + "," + index + "," + total + "," + rate + ")")));
 
@@ -240,6 +268,7 @@ public class MainActivity extends Activity {
                     customViewCallback = cb;
                     customViewContainer.addView(view);
                     customViewContainer.setVisibility(View.VISIBLE);
+                    updateAutoPipParams();
                 });
             }
 
@@ -255,6 +284,7 @@ public class MainActivity extends Activity {
                         customViewCallback.onCustomViewHidden();
                         customViewCallback = null;
                     }
+                    updateAutoPipParams();
                 });
             }
 
@@ -290,13 +320,16 @@ public class MainActivity extends Activity {
         IntentFilter bgFilter = new IntentFilter();
         bgFilter.addAction(BackgroundMediaService.BROADCAST_TOGGLE);
         bgFilter.addAction(BackgroundMediaService.BROADCAST_STOP);
+        IntentFilter updFilter = new IntentFilter(AppUpdater.ACTION_INSTALL_STATUS);
         if (Build.VERSION.SDK_INT >= 33) {
             // 0x2 = Context.RECEIVER_EXPORTED, 0x4 = Context.RECEIVER_NOT_EXPORTED (absent from API 30 compile jar)
             registerReceiver(downloadReceiver, dlFilter, 2);
             registerReceiver(bgMediaReceiver, bgFilter, 4);
+            registerReceiver(updateInstallReceiver, updFilter, 4);
         } else {
             registerReceiver(downloadReceiver, dlFilter);
             registerReceiver(bgMediaReceiver, bgFilter);
+            registerReceiver(updateInstallReceiver, updFilter);
         }
 
         boolean defaultBgPlay = getSharedPreferences(PREF_SETTINGS, MODE_PRIVATE).getBoolean("background_play", false);
@@ -809,7 +842,8 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 14, 11, (bgOn ? "✔ " : "") + "🎧 Background Play");
         menu.getMenu().add(0, 11, 12, "★ Bookmarks / History / Downloads");
         menu.getMenu().add(0, 15, 13, "📋 Diagnostic Logs");
-        menu.getMenu().add(0, 12, 14, "⚙ AI & Browser Settings");
+        menu.getMenu().add(0, 16, 14, "⬆ Check for Updates");
+        menu.getMenu().add(0, 12, 15, "⚙ AI & Browser Settings");
         menu.setOnMenuItemClickListener(item -> {
             BrowserTabManager.BrowserTab t = tabManager.getActiveTab();
             switch (item.getItemId()) {
@@ -830,6 +864,10 @@ public class MainActivity extends Activity {
                     break;
                 case 11: openPanelView("library"); break;
                 case 15: openPanelView("logs"); break;
+                case 16:
+                    openPanelView("settings");
+                    emitUiEvent("window.triggerUpdateCheck && window.triggerUpdateCheck();");
+                    break;
                 case 12: openPanelView("settings"); break;
             }
             return true;
@@ -965,6 +1003,23 @@ public class MainActivity extends Activity {
                 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
 
+    private void updateAutoPipParams() {
+        if (!isPipSupportedDevice()) return;
+        BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
+        boolean autoEnter = customVideoView != null || (active != null && active.hasPlayingVideo);
+        if (autoEnter == lastAutoPipFlag) return;
+        lastAutoPipFlag = autoEnter;
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9));
+            if (Build.VERSION.SDK_INT >= 31) {
+                builder.getClass().getMethod("setAutoEnterEnabled", boolean.class).invoke(builder, autoEnter);
+            }
+            setPictureInPictureParams(builder.build());
+            AppLogger.log("PiP", "Auto-PiP armed=" + autoEnter);
+        } catch (Throwable ignored) {}
+    }
+
     private void enterPipMode() {
         if (!isPipSupportedDevice()) {
             Toast.makeText(this, "Picture-in-Picture is unavailable on this Android version", Toast.LENGTH_SHORT).show();
@@ -1071,7 +1126,9 @@ public class MainActivity extends Activity {
         mediaPollHandler.removeCallbacks(mediaPollRunnable);
         try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(bgMediaReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(updateInstallReceiver); } catch (Exception ignored) {}
         BackgroundMediaService.stopService(this);
+        if (appUpdater != null) appUpdater.destroy();
         if (aiClient != null) aiClient.cancelAll();
         if (readAloud != null) readAloud.destroy();
         if (tabManager != null) tabManager.destroyAll();
@@ -1259,6 +1316,34 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getRecentBlockedAdsJson() {
             return adBlocker.getRecentBlockedJson().toString();
+        }
+
+        @JavascriptInterface
+        public String getAppVersionName() {
+            return AppUpdater.getInstalledVersion(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void checkForAppUpdate() {
+            appUpdater.checkLatestRelease(MainActivity.this, result ->
+                    emitUiEvent("window.onAppUpdateChecked && window.onAppUpdateChecked(" + result.toString() + ");"));
+        }
+
+        @JavascriptInterface
+        public void installAppUpdate(String apkUrl) {
+            appUpdater.downloadAndInstallApk(MainActivity.this, apkUrl, new AppUpdater.InstallCallback() {
+                @Override
+                public void onProgress(int percent, String statusMessage) {
+                    emitUiEvent("window.onAppUpdateProgress && window.onAppUpdateProgress("
+                            + percent + "," + JSONObject.quote(statusMessage) + ");");
+                }
+
+                @Override
+                public void onComplete(boolean launchedInstaller, String message) {
+                    emitUiEvent("window.onAppUpdateProgress && window.onAppUpdateProgress("
+                            + (launchedInstaller ? 100 : 0) + "," + JSONObject.quote(message) + ");");
+                }
+            });
         }
 
         @JavascriptInterface

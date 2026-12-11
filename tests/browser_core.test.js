@@ -175,3 +175,26 @@ test('6. Diagnostic AppLogger & Panel UI Controls for PiP, Background Play & Log
     assert.ok(panelHtml.includes('id="recentBlockedList"') && panelHtml.includes('id="setBgPlayDefault"'));
     assert.ok(panelJs.includes('renderLogsView') && panelJs.includes('applyLogFilter'));
 });
+
+test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App GitHub Updater', () => {
+    const manifest = fs.readFileSync(path.join(ROOT, 'AndroidManifest.xml'), 'utf8');
+    const adBlockJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AdBlocker.java'), 'utf8');
+    const loggerJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AppLogger.java'), 'utf8');
+    const tabMgrJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/BrowserTabManager.java'), 'utf8');
+    const updaterJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AppUpdater.java'), 'utf8');
+    const mainJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/MainActivity.java'), 'utf8');
+    const panelHtml = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.html'), 'utf8');
+    const panelJs = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.js'), 'utf8');
+
+    assert.ok(adBlockJava.includes('Access-Control-Allow-Origin'));
+    assert.ok(loggerJava.includes('lastDedupeKey'));
+    assert.ok(tabMgrJava.includes('doUpdateVisitedHistory'));
+    assert.ok(mainJava.includes('setAutoEnterEnabled') && mainJava.includes('updateAutoPipParams'));
+
+    assert.ok(manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES'));
+    assert.ok(updaterJava.includes('PackageInstaller') && updaterJava.includes('releases/latest'));
+    assert.ok(updaterJava.includes('isNewerVersion') && updaterJava.includes('0x02000000'));
+    assert.ok(mainJava.includes('checkForAppUpdate') && mainJava.includes('installAppUpdate'));
+    assert.ok(panelHtml.includes('id="btnCheckUpdate"') && panelHtml.includes('id="btnInstallUpdate"'));
+    assert.ok(panelJs.includes('triggerUpdateCheck') && panelJs.includes('onAppUpdateChecked'));
+});

@@ -585,8 +585,60 @@
         byId('setAutoAiSearch').checked = settingsCache.autoAiOnSearch !== false;
         byId('setBgPlayDefault').checked = Boolean(settingsCache.backgroundPlay);
         byId('setApiKeyInput').value = '';
+        if (bridge.getAppVersionName) {
+            byId('appVersionBadge').textContent = 'v' + bridge.getAppVersionName();
+        }
         syncModelFieldForProvider(prov);
     }
+
+    var latestUpdateApkUrl = '';
+    window.triggerUpdateCheck = function () {
+        if (!bridge || !bridge.checkForAppUpdate) return;
+        byId('updateStatusText').textContent = 'Checking GitHub Releases...';
+        byId('updateStatusText').style.color = '#94a3b8';
+        byId('btnInstallUpdate').style.display = 'none';
+        byId('updateNotesBox').style.display = 'none';
+        bridge.checkForAppUpdate();
+    };
+
+    window.onAppUpdateChecked = function (res) {
+        if (!res) return;
+        byId('appVersionBadge').textContent = 'v' + (res.currentVersion || '1.0.0');
+        if (!res.ok) {
+            byId('updateStatusText').textContent = '✖ Update check failed: ' + (res.error || 'Unknown error');
+            byId('updateStatusText').style.color = '#f87171';
+            return;
+        }
+        if (!res.updateAvailable) {
+            byId('updateStatusText').textContent = res.statusNote
+                ? ('✔ ' + res.statusNote)
+                : ('✔ You are on the latest version (v' + (res.latestVersion || res.currentVersion) + ').');
+            byId('updateStatusText').style.color = '#4ade80';
+            return;
+        }
+        latestUpdateApkUrl = res.apkUrl || '';
+        byId('updateStatusText').textContent = '⬆ New version available: v' + res.latestVersion;
+        byId('updateStatusText').style.color = '#22d3ee';
+        if (res.releaseNotes) {
+            byId('updateNotesBox').textContent = res.releaseNotes;
+            byId('updateNotesBox').style.display = 'block';
+        }
+        byId('btnInstallUpdate').style.display = latestUpdateApkUrl ? 'inline-block' : 'none';
+    };
+
+    window.onAppUpdateProgress = function (pct, msg) {
+        byId('updateStatusText').textContent = msg || ('Updating: ' + pct + '%');
+        byId('updateStatusText').style.color = pct > 0 ? '#22d3ee' : '#f87171';
+    };
+
+    byId('btnCheckUpdate').onclick = window.triggerUpdateCheck;
+    byId('btnInstallUpdate').onclick = function () {
+        if (bridge && latestUpdateApkUrl) {
+            byId('updateStatusText').textContent = 'Starting update download...';
+            byId('updateStatusText').style.color = '#22d3ee';
+            bridge.installAppUpdate(latestUpdateApkUrl);
+        }
+    };
 
     byId('setProvider').onchange = function () {
         syncModelFieldForProvider(byId('setProvider').value);

@@ -29,6 +29,8 @@ final class AppLogger {
 
     private static volatile File logFile;
     private static volatile boolean initialized = false;
+    private static String lastDedupeKey = "";
+    private static long lastDedupeAtMs = 0L;
 
     private AppLogger() {}
 
@@ -63,6 +65,15 @@ final class AppLogger {
         if (message == null) message = "";
         String safeTag = (tag == null || tag.isEmpty()) ? "App" : tag;
         String safeMsg = SECRET_REDACT.matcher(message).replaceAll("[REDACTED]");
+        if ("WebView-JS".equals(safeTag)) {
+            String key = safeTag + "|" + safeMsg;
+            long now = System.currentTimeMillis();
+            if (key.equals(lastDedupeKey) && (now - lastDedupeAtMs) < 15000L) {
+                return;
+            }
+            lastDedupeKey = key;
+            lastDedupeAtMs = now;
+        }
         String stamp;
         synchronized (TIME_FMT) {
             stamp = TIME_FMT.format(new Date());
