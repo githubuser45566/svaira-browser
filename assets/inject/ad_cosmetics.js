@@ -33,7 +33,10 @@
         (document.head || document.documentElement).appendChild(style);
     }
 
-    if (window.__svairaCosmeticsActive) return;
+    if (window.__svairaCosmeticsActive) {
+        if (window.__svairaSweepAds) window.__svairaSweepAds();
+        return;
+    }
     window.__svairaCosmeticsActive = true;
 
     function sweepAdNodes() {
@@ -65,21 +68,31 @@
         } catch (_) {}
     }
 
+    window.__svairaSweepAds = sweepAdNodes;
+
     var sweepTimer = 0;
     function scheduleSweep() {
         if (sweepTimer) return;
         sweepTimer = setTimeout(function () {
             sweepTimer = 0;
             sweepAdNodes();
-        }, 220);
+        }, 450);
     }
 
     sweepAdNodes();
+    setTimeout(sweepAdNodes, 900);
     if (typeof MutationObserver !== 'undefined') {
-        var root = document.documentElement || document.body;
-        if (root) {
-            var obs = new MutationObserver(scheduleSweep);
-            obs.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+        var player = document.querySelector('#movie_player, .html5-video-player, ytd-player');
+        if (player) {
+            new MutationObserver(scheduleSweep).observe(player, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['class']
+            });
+        } else if (document.body) {
+            // Shallow body-only observer catches injected anti-adblock modals without DOM subtree overhead
+            new MutationObserver(scheduleSweep).observe(document.body, { childList: true });
         }
     }
 })();

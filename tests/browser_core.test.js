@@ -186,10 +186,13 @@ test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App Gi
     const panelHtml = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.html'), 'utf8');
     const panelJs = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.js'), 'utf8');
 
+    const cosmeticsJs = fs.readFileSync(path.join(ROOT, 'assets/inject/ad_cosmetics.js'), 'utf8');
     assert.ok(adBlockJava.includes('Access-Control-Allow-Origin'));
     assert.ok(loggerJava.includes('lastDedupeKey'));
-    assert.ok(tabMgrJava.includes('doUpdateVisitedHistory'));
+    assert.ok(tabMgrJava.includes('doUpdateVisitedHistory') && tabMgrJava.includes('hasMediaElement'));
     assert.ok(mainJava.includes('setAutoEnterEnabled') && mainJava.includes('updateAutoPipParams'));
+    assert.ok(mainJava.includes('6000L'));
+    assert.ok(cosmeticsJs.includes('__svairaSweepAds') && cosmeticsJs.includes('#movie_player'));
 
     assert.ok(manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES'));
     assert.ok(updaterJava.includes('PackageInstaller') && updaterJava.includes('releases/latest'));

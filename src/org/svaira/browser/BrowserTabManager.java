@@ -77,6 +77,7 @@ final class BrowserTabManager {
         boolean adBlockEnabled = true;
         boolean jsEnabled = true;
         boolean backgroundPlay = false;
+        volatile boolean hasMediaElement = false;
         volatile boolean hasPlayingVideo = false;
         volatile boolean hasPlayingMedia = false;
         final AtomicInteger blockedCounter = new AtomicInteger(0);
@@ -257,6 +258,7 @@ final class BrowserTabManager {
                 tab.isLoading = true;
                 tab.blockedCounter.set(0);
                 tab.blockedCount = 0;
+                tab.hasMediaElement = false;
                 tab.hasPlayingVideo = false;
                 tab.hasPlayingMedia = false;
                 applySiteSettingsForTab(tab, url);
@@ -523,6 +525,7 @@ final class BrowserTabManager {
         final BrowserTab active = getActiveTab();
         if (active == null || active.url == null || active.url.startsWith("https://app.local/")) {
             if (active != null) {
+                active.hasMediaElement = false;
                 active.hasPlayingVideo = false;
                 active.hasPlayingMedia = false;
             }
@@ -537,6 +540,7 @@ final class BrowserTabManager {
                             String unquoted = new JSONArray("[" + raw + "]").getString(0);
                             if (!unquoted.isEmpty()) {
                                 JSONObject st = new JSONObject(unquoted);
+                                active.hasMediaElement = st.optBoolean("hasVideo", false) || st.optBoolean("playing", false);
                                 active.hasPlayingVideo = st.optBoolean("playingVideo", false);
                                 active.hasPlayingMedia = st.optBoolean("playing", false);
                             }

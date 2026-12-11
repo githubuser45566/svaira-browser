@@ -114,10 +114,17 @@ public class MainActivity extends Activity {
     private final Runnable mediaPollRunnable = new Runnable() {
         @Override
         public void run() {
+            long delayMs = 6000L;
             if (tabManager != null) {
+                BrowserTabManager.BrowserTab active = tabManager.getActiveTab();
                 tabManager.refreshActiveTabMediaState(() -> runOnUiThread(MainActivity.this::updateAutoPipParams));
+                if (customVideoView != null || (active != null && (active.hasMediaElement || active.hasPlayingVideo))) {
+                    delayMs = 1000L;
+                } else if (active != null && active.isLoading) {
+                    delayMs = 2500L;
+                }
             }
-            mediaPollHandler.postDelayed(this, 1000);
+            mediaPollHandler.postDelayed(this, delayMs);
         }
     };
 
