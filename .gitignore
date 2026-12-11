@@ -1,0 +1,11 @@
+build/
+*.apk
+*.apk.idsig
+*.idsig
+*.keystore
+*.jks
+*.log
+android.jar
+src/org/svaira/browser/R.java
+node_modules/
+.DS_Store

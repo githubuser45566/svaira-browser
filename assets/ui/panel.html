@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Svaira Panel</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header class="panel-header">
+    <nav class="panel-tabs">
+      <button class="ptab active" data-view="copilot">✦ Copilot</button>
+      <button class="ptab" data-view="tabs">🗂 Tabs</button>
+      <button class="ptab" data-view="reader">📖 Reader</button>
+      <button class="ptab" data-view="library">★ Library</button>
+      <button class="ptab" data-view="site">🛡 Site</button>
+      <button class="ptab" data-view="settings">⚙ AI Settings</button>
+      <button class="ptab" data-view="logs">📋 Logs</button>
+    </nav>
+    <button class="btn-close" id="btnClosePanel" title="Close">✕</button>
+  </header>
+
+  <main class="panel-body">
+    <!-- 1. AI COPILOT -->
+    <section class="view-pane active" id="view-copilot">
+      <div class="card row" id="copilotPageBanner">
+        <div style="min-width:0;">
+          <div id="copilotPageTitle" style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Current Page</div>
+          <div id="copilotPageHost" style="font-size:10px;color:#94a3b8;">Ready to read active tab</div>
+        </div>
+        <span class="badge cyan" id="copilotProviderPill">Gemini</span>
+      </div>
+      <div class="action-strip">
+        <button class="chip-btn primary" id="btnSummarize">✨ Summarize Page</button>
+        <button class="chip-btn" id="btnExtractTables">📊 Extract Tables</button>
+        <button class="chip-btn" id="btnTranslatePage">🌐 Translate</button>
+        <button class="chip-btn" id="btnDraftReply">✍ Draft Reply</button>
+        <button class="chip-btn" id="btnClearChat">🧹 Clear</button>
+      </div>
+      <div class="chat-feed" id="chatFeed"></div>
+    </section>
+
+    <!-- 2. MULTI-TAB SWITCHER & AI GROUPING -->
+    <section class="view-pane" id="view-tabs">
+      <div class="action-strip">
+        <button class="chip-btn primary" id="btnNewTab">+ New Tab</button>
+        <button class="chip-btn" id="btnNewIncognito">🕶 Private Tab</button>
+        <button class="chip-btn" id="btnAiGroupTabs">✨ AI Group Tabs</button>
+        <button class="chip-btn" id="btnCrossTabInsights">🧠 Reading Insights</button>
+        <button class="chip-btn" id="btnCloseIncognito">Close Private</button>
+      </div>
+      <div id="tabInsightCard" class="card" style="display:none;"></div>
+      <div id="tabGroupsContainer" style="display:flex;flex-direction:column;gap:12px;"></div>
+    </section>
+
+    <!-- 3. READER MODE & TTS READ ALOUD -->
+    <section class="view-pane" id="view-reader">
+      <div class="card">
+        <div class="action-strip" style="margin-bottom:8px;">
+          <button class="chip-btn primary" id="btnTtsPlay">▶ Read Aloud</button>
+          <button class="chip-btn" id="btnTtsPrev">◀</button>
+          <button class="chip-btn" id="btnTtsNext">▶</button>
+          <button class="chip-btn" id="btnTtsSpeed">1.0x</button>
+          <button class="chip-btn" id="btnReaderFontDown">A-</button>
+          <button class="chip-btn" id="btnReaderFontUp">A+</button>
+          <button class="chip-btn" id="btnReaderSerif">Serif</button>
+          <button class="chip-btn" id="btnReaderTheme">Theme</button>
+        </div>
+        <div id="ttsStatusText" style="font-size:11px;color:#94a3b8;">Tap Read Aloud to listen hands-free.</div>
+      </div>
+      <div class="reader-surface theme-dark" id="readerSurface" style="font-size:15px;">
+        <div style="color:#94a3b8;font-size:13px;">Loading article view...</div>
+      </div>
+    </section>
+
+    <!-- 4. LIBRARY: BOOKMARKS / HISTORY / DOWNLOADS -->
+    <section class="view-pane" id="view-library">
+      <div class="action-strip">
+        <button class="chip-btn primary" data-lib="bookmarks">★ Bookmarks</button>
+        <button class="chip-btn" data-lib="history">🕒 History</button>
+        <button class="chip-btn" data-lib="downloads">⬇ Downloads</button>
+      </div>
+      <div class="row">
+        <input type="text" class="input" id="libSearchInput" placeholder="Search bookmarks & history...">
+        <button class="btn-secondary" id="btnClearHistory" style="display:none;white-space:nowrap;">Clear</button>
+      </div>
+      <div id="libList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </section>
+
+    <!-- 5. SITE CONTROLS, ADBLOCKER & PERMISSIONS -->
+    <section class="view-pane" id="view-site">
+      <div class="card">
+        <div id="siteOriginTitle" style="font-size:14px;font-weight:800;">Site Controls</div>
+        <div id="siteStatsSub" style="font-size:12px;color:#94a3b8;margin-top:4px;">Ads blocked on this tab: 0</div>
+      </div>
+      <div class="action-strip">
+        <button class="chip-btn primary" id="btnSiteEnterPiP">📺 Enter PiP</button>
+        <button class="chip-btn" id="btnSiteToggleBgPlay">🎧 Background Play</button>
+      </div>
+      <div class="card">
+        <div class="toggle-row"><span>🛡 Ad &amp; Tracker Blocker</span><input type="checkbox" id="flagAdblock"></div>
+        <div class="toggle-row"><span>🎧 Keep Playing in Background</span><input type="checkbox" id="flagBgPlay"></div>
+        <div class="toggle-row"><span>🖥 Request Desktop Site</span><input type="checkbox" id="flagDesktop"></div>
+        <div class="toggle-row"><span>🌙 Dark Web Forcing</span><input type="checkbox" id="flagDarkWeb"></div>
+        <div class="toggle-row"><span>⚡ JavaScript Enabled</span><input type="checkbox" id="flagJs"></div>
+        <div class="toggle-row"><span>🪟 Allow Popups</span><input type="checkbox" id="flagPopups"></div>
+        <div class="toggle-row"><span>📍 Location Access</span><input type="checkbox" id="flagLocation"></div>
+        <div class="toggle-row"><span>📷 Camera Access</span><input type="checkbox" id="flagCamera"></div>
+        <div class="toggle-row"><span>🎙 Microphone Access</span><input type="checkbox" id="flagMic"></div>
+      </div>
+      <div class="card">
+        <div class="field-label">Recent Blocked Requests</div>
+        <div id="recentBlockedList" class="log-box" style="max-height:140px;">No blocked requests yet on this session.</div>
+      </div>
+    </section>
+
+    <!-- 6. BYOK CLOUD AI & SEARCH SETTINGS -->
+    <section class="view-pane" id="view-settings">
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <label class="field-label">Active Cloud AI Provider (Encrypted BYOK)</label>
+          <select class="input" id="setProvider">
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="custom">Custom OpenAI-Compatible Endpoint</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label">API Key for Active Provider <span id="maskedKeyBadge" class="badge"></span></label>
+          <input type="password" class="input" id="setApiKeyInput" placeholder="Paste API key (stored via Android KeyStore AES-GCM)">
+        </div>
+        <div>
+          <label class="field-label">Model Name</label>
+          <input type="text" class="input" id="setModelInput" placeholder="e.g. gemini-2.5-flash, gpt-4o-mini, claude-sonnet-4-20250514">
+        </div>
+        <div id="customUrlWrap" style="display:none;">
+          <label class="field-label">Custom Chat Completions Base URL</label>
+          <input type="url" class="input" id="setCustomUrlInput" placeholder="https://api.groq.com/openai/v1">
+        </div>
+        <div>
+          <label class="field-label">Default Web Search Engine</label>
+          <select class="input" id="setSearchEngine">
+            <option value="duckduckgo">DuckDuckGo</option>
+            <option value="google">Google</option>
+            <option value="brave">Brave Search</option>
+            <option value="startpage">Startpage</option>
+          </select>
+        </div>
+        <div class="toggle-row">
+          <span>✦ Show AI Answer Card on Search Questions</span>
+          <input type="checkbox" id="setAutoAiSearch">
+        </div>
+        <div class="toggle-row">
+          <span>🎧 Default Background Audio/Video Play</span>
+          <input type="checkbox" id="setBgPlayDefault">
+        </div>
+        <div class="row" style="margin-top:4px;">
+          <button class="btn-primary" id="btnSaveSettings" style="flex:1;">Save Key &amp; Settings</button>
+          <button class="btn-secondary" id="btnTestAi">Test AI</button>
+        </div>
+        <div id="settingsStatusText" style="font-size:12px;color:#94a3b8;"></div>
+      </div>
+    </section>
+
+    <!-- 7. DIAGNOSTIC LOGS -->
+    <section class="view-pane" id="view-logs">
+      <div class="card">
+        <div class="row">
+          <div style="font-size:14px;font-weight:800;">Diagnostic Logs</div>
+          <span class="badge cyan" id="logCountBadge">0 lines</span>
+        </div>
+        <div id="logPathText" style="font-size:10px;color:#94a3b8;margin-top:4px;word-break:break-all;"></div>
+      </div>
+      <div class="action-strip">
+        <button class="chip-btn primary" id="btnLogsRefresh">↻ Refresh</button>
+        <button class="chip-btn" id="btnLogsCopy">📋 Copy All</button>
+        <button class="chip-btn" id="btnLogsClear">🧹 Clear</button>
+      </div>
+      <input type="text" class="input" id="logFilterInput" placeholder="Filter logs (e.g. AdBlock, PiP, BGPlay, Error)...">
+      <pre class="log-box" id="logOutput">Loading logs...</pre>
+    </section>
+  </main>
+
+  <footer class="chat-composer" id="copilotComposer">
+    <input type="text" id="copilotPromptInput" placeholder="Ask Copilot anything about this page...">
+    <button class="btn-primary" id="btnSendPrompt">Send</button>
+  </footer>
+
+  <script src="omnibox_router.js"></script>
+  <script src="ai_prompts.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

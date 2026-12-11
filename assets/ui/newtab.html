@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Svaira — Your Web. Your Rules.</title>
+<style>
+  :root {
+    --bg: #090b10;
+    --surface: #121723;
+    --border: rgba(255,255,255,0.09);
+    --cyan: #22d3ee;
+    --indigo: #818cf8;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at top center, rgba(34,211,238,0.12), transparent 52%), var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+    padding: 28px 18px 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .brand-wrap { text-align: center; margin-top: 22px; margin-bottom: 22px; }
+  .logo-badge {
+    width: 58px; height: 58px; margin: 0 auto 12px;
+    border-radius: 18px;
+    background: linear-gradient(135deg, rgba(34,211,238,0.22), rgba(129,140,248,0.26));
+    border: 1px solid rgba(34,211,238,0.45);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 26px; box-shadow: 0 12px 30px rgba(34,211,238,0.16);
+  }
+  h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; }
+  .subtitle { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .search-card {
+    width: 100%; max-width: 520px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 8px 10px;
+    display: flex; gap: 8px; align-items: center;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.4);
+  }
+  .search-card input {
+    flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+    color: var(--text); font-size: 14px; padding: 8px 4px;
+  }
+  .btn-go, .btn-ai {
+    border: none; border-radius: 12px; padding: 9px 13px;
+    font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .btn-go { background: #1e293b; color: #e2e8f0; }
+  .btn-ai { background: linear-gradient(135deg, var(--cyan), var(--indigo)); color: #06101b; }
+  .section-label {
+    width: 100%; max-width: 520px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.7px;
+    color: var(--muted); margin: 22px 0 10px;
+  }
+  .dials-grid {
+    width: 100%; max-width: 520px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+  }
+  .dial-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 12px 6px; text-align: center;
+    text-decoration: none; color: var(--text); font-size: 11px; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  .dial-icon {
+    width: 34px; height: 34px; border-radius: 10px;
+    background: rgba(255,255,255,0.05);
+    display: flex; align-items: center; justify-content: center; font-size: 16px;
+  }
+  .prompts-list {
+    width: 100%; max-width: 520px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .prompt-chip {
+    background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+    border-radius: 12px; padding: 11px 14px; color: #cbd5e1;
+    font-size: 13px; text-align: left; text-decoration: none;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .footer-pills {
+    margin-top: 22px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+  }
+  .pill-btn {
+    background: rgba(255,255,255,0.05); border: 1px solid var(--border);
+    color: #94a3b8; font-size: 11px; font-weight: 600;
+    padding: 7px 12px; border-radius: 999px; text-decoration: none;
+  }
+</style>
+</head>
+<body>
+  <div class="brand-wrap">
+    <div class="logo-badge">✦</div>
+    <h1>Svaira</h1>
+    <div class="subtitle">Your Web. Your Rules. • Ad-Blocked Web • Encrypted BYOK AI</div>
+  </div>
+
+  <form class="search-card" id="startForm">
+    <input type="text" id="startInput" placeholder="Search web, enter URL, or ask AI..." autocomplete="off">
+    <button type="submit" class="btn-go">Go</button>
+    <button type="button" class="btn-ai" id="btnAskDirect">✦ AI</button>
+  </form>
+
+  <div class="section-label">Quick Dials</div>
+  <div class="dials-grid">
+    <a class="dial-card" href="svaira-action://navigate?url=https%3A%2F%2Fen.wikipedia.org"><div class="dial-icon">📚</div><span>Wikipedia</span></a>
+    <a class="dial-card" href="svaira-action://navigate?url=https%3A%2F%2Fgithub.com"><div class="dial-icon">💻</div><span>GitHub</span></a>
+    <a class="dial-card" href="svaira-action://navigate?url=https%3A%2F%2Fduckduckgo.com"><div class="dial-icon">🦆</div><span>DuckDuckGo</span></a>
+    <a class="dial-card" href="svaira-action://navigate?url=https%3A%2F%2Fnews.ycombinator.com"><div class="dial-icon">📰</div><span>Hacker News</span></a>
+  </div>
+
+  <div class="section-label">Try Asking AI</div>
+  <div class="prompts-list">
+    <a class="prompt-chip" href="svaira-action://ai?q=Compare%20HTTP%2F3%20QUIC%20vs%20HTTP%2F2%20for%20mobile%20browsing"><span>⚡ Compare HTTP/3 QUIC vs HTTP/2 for mobile</span><span>→</span></a>
+    <a class="prompt-chip" href="svaira-action://ai?q=Explain%20how%20passkeys%20work%20in%20plain%20English"><span>🔐 Explain how passkeys work in plain English</span><span>→</span></a>
+    <a class="prompt-chip" href="svaira-action://panel?view=settings"><span>🔑 Configure Gemini, OpenAI, Anthropic or OpenRouter Key</span><span>⚙</span></a>
+  </div>
+
+  <div class="footer-pills">
+    <a class="pill-btn" href="svaira-action://panel?view=library">★ Bookmarks &amp; History</a>
+    <a class="pill-btn" href="svaira-action://panel?view=tabs">🗂 Tab Switcher &amp; Insights</a>
+    <a class="pill-btn" href="svaira-action://panel?view=site">🛡 AdBlocker &amp; Privacy</a>
+  </div>
+
+  <script>
+    document.getElementById('startForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var q = (document.getElementById('startInput').value || '').trim();
+      if (q) window.location.href = 'svaira-action://omnibox?q=' + encodeURIComponent(q);
+    });
+    document.getElementById('btnAskDirect').addEventListener('click', function () {
+      var q = (document.getElementById('startInput').value || '').trim();
+      window.location.href = q
+        ? 'svaira-action://ai?q=' + encodeURIComponent(q)
+        : 'svaira-action://panel?view=copilot';
+    });
+  </script>
+</body>
+</html>

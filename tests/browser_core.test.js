@@ -1,0 +1,177 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const OmniboxRouter = require(path.join(ROOT, 'assets/ui/omnibox_router.js'));
+const AiPrompts = require(path.join(ROOT, 'assets/ui/ai_prompts.js'));
+const PageExtractor = require(path.join(ROOT, 'assets/inject/page_extractor.js'));
+const ReaderExtractor = require(path.join(ROOT, 'assets/inject/reader_extractor.js'));
+
+test('1. OmniboxRouter routes URLs, @ai, ?, search-only, and search+AI answers accurately', () => {
+    assert.strictEqual(OmniboxRouter.looksLikeUrl('github.com/trending'), true);
+    assert.strictEqual(OmniboxRouter.looksLikeUrl('what is quic protocol'), false);
+    assert.strictEqual(OmniboxRouter.normalizeUrl('example.org'), 'https://example.org');
+
+    const aiCmd = OmniboxRouter.classifyOmniboxInput('@ai summarize quantum tunneling', { hasApiKey: true });
+    assert.strictEqual(aiCmd.kind, 'ai_only');
+    assert.strictEqual(aiCmd.aiPrompt, 'summarize quantum tunneling');
+
+    const questionCmd = OmniboxRouter.classifyOmniboxInput('how does http3 reduce latency?', {
+        searchEngine: 'brave',
+        autoAiOnSearch: true,
+        hasApiKey: true
+    });
+    assert.strictEqual(questionCmd.kind, 'search_plus_ai');
+    assert.ok(questionCmd.url.startsWith('https://search.brave.com/search?q='));
+    assert.strictEqual(questionCmd.aiPrompt, 'how does http3 reduce latency?');
+
+    const noKeySearch = OmniboxRouter.classifyOmniboxInput('how does http3 reduce latency?', {
+        searchEngine: 'google',
+        autoAiOnSearch: true,
+        hasApiKey: false
+    });
+    assert.strictEqual(noKeySearch.kind, 'search');
+    assert.ok(noKeySearch.url.startsWith('https://www.google.com/search?q='));
+});
+
+test('2. AiPrompts builds prompts, exports safe CSV tables, groups tabs with fallback, and escapes XSS in Markdown', () => {
+    const csv = AiPrompts.tablesToCsv([[['Name', 'Score, Value'], ['Alice "A"', '95']]]);
+    assert.ok(csv.includes('"Score, Value"'));
+    assert.ok(csv.includes('"Alice ""A"""'));
+
+    const html = AiPrompts.renderSafeMarkdown('**Summary** <script>alert(1)</script>\n- Item 1');
+    assert.ok(html.includes('<strong>Summary</strong>'));
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(html.includes('&lt;script&gt;'));
+
+    const tabs = [
+        { id: 't1', title: 'Android WebView Docs', url: 'https://developer.android.com/webview' },
+        { id: 't2', title: 'Wireless Headphones Deal', url: 'https://amazon.in/dp/123' }
+    ];
+    const parsed = AiPrompts.parseTabGroupResponse('```json\n{"t1":"Android Dev"}\n```', OmniboxRouter.heuristicTabGroup, tabs);
+    assert.strictEqual(parsed.t1, 'Android Dev');
+    assert.strictEqual(parsed.t2, 'Shopping');
+});
+
+test('3. PageExtractor & ReaderExtractor extract article blocks and ignore nav/footer clutter', () => {
+    const mkNode = (tag, text, opts = {}) => ({
+        tagName: tag.toUpperCase(),
+        textContent: text,
+        getAttribute: () => opts.attr || null,
+        closest: (sel) => (opts.inNav && sel.includes('nav')) ? {} : null,
+        querySelectorAll: (q) => opts.children || []
+    });
+
+    const p1 = mkNode('p', 'Svaira combines native Android WebView performance with encrypted Cloud AI keys.');
+    const p2 = mkNode('p', 'Navigation link clutter to ignore cleanly.', { inNav: true });
+    const h1 = mkNode('h1', 'Introducing Svaira AI');
+    const row1 = mkNode('tr', '', { children: [mkNode('th', 'Engine'), mkNode('th', 'Model')] });
+    const row2 = mkNode('tr', '', { children: [mkNode('td', 'Gemini'), mkNode('td', '2.5 Flash')] });
+    const tbl = mkNode('table', '', { children: [row1, row2] });
+
+    const mockDoc = {
+        title: 'Introducing Svaira AI — Blog',
+        activeElement: null,
+        querySelector: (sel) => {
+            if (sel === 'h1') return h1;
+            if (sel.includes('article')) return {
+                querySelectorAll: () => [h1, p1, p2],
+                innerText: p1.textContent
+            };
+            return null;
+        },
+        querySelectorAll: (sel) => {
+            if (sel === 'table') return [tbl];
+            if (sel === 'h1, h2, h3') return [h1];
+            return [];
+        }
+    };
+    const ctx = PageExtractor.extractPageContext(mockDoc, { location: { href: 'https://example.org/post' } });
+    assert.ok(ctx.text.includes('encrypted Cloud AI keys'));
+    assert.ok(!ctx.text.includes('Navigation link clutter'));
+    assert.strictEqual(ctx.tables.length, 1);
+    assert.deepStrictEqual(ctx.tables[0][1], ['Gemini', '2.5 Flash']);
+
+    const reader = ReaderExtractor.extractReaderArticle(mockDoc, { location: { href: 'https://example.org/post' } });
+    assert.strictEqual(reader.title, 'Introducing Svaira AI');
+    assert.ok(reader.blocks.some(b => b.tag === 'p' && b.text.includes('encrypted Cloud AI')));
+});
+
+test('4. Security, Privacy, AdBlocker, KeyStore, Cloud AI Providers & APK Scaffold Invariants', () => {
+    const mainJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/MainActivity.java'), 'utf8');
+    const tabMgrJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/BrowserTabManager.java'), 'utf8');
+    const adBlockJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AdBlocker.java'), 'utf8');
+    const keyStoreJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/SecretKeyStore.java'), 'utf8');
+    const aiJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AiClient.java'), 'utf8');
+    const adHosts = fs.readFileSync(path.join(ROOT, 'assets/filters/ad_hosts.txt'), 'utf8');
+
+    // UiBridge strictly mounted ONLY on trusted panel WebView, never on tab WebViews
+    assert.ok(mainJava.includes('uiOverlayWebView.addJavascriptInterface(new UiBridge(), "SvairaBridge")'));
+    assert.ok(!tabMgrJava.includes('addJavascriptInterface'), 'Tab WebViews must never expose addJavascriptInterface');
+
+    // Incognito isolation
+    assert.ok(tabMgrJava.includes('if (!tab.isIncognito') && tabMgrJava.includes('db.recordHistory'));
+    assert.ok(tabMgrJava.includes('tab.webView.clearHistory()'));
+    assert.ok(tabMgrJava.includes('removeSessionCookies'));
+
+    // Encrypted KeyStore + All 4 Cloud AI providers
+    assert.ok(keyStoreJava.includes('AES/GCM/NoPadding') && keyStoreJava.includes('AndroidKeyStore'));
+    assert.ok(aiJava.includes('generativelanguage.googleapis.com'));
+    assert.ok(aiJava.includes('api.openai.com/v1/chat/completions'));
+    assert.ok(aiJava.includes('api.anthropic.com/v1/messages'));
+    assert.ok(aiJava.includes('openrouter.ai/api/v1/chat/completions'));
+
+    // AdBlocker host coverage
+    assert.ok(adBlockJava.includes('shouldInterceptRequest') || mainJava.includes('shouldInterceptRequest'));
+    assert.ok(adHosts.includes('doubleclick.net') && adHosts.includes('googlesyndication.com'));
+});
+
+test('5. Upgraded AdBlocker Rules, Cosmetics, MediaHelper PiP & Background Play Invariants', () => {
+    const manifest = fs.readFileSync(path.join(ROOT, 'AndroidManifest.xml'), 'utf8');
+    const stringsXml = fs.readFileSync(path.join(ROOT, 'res/values/strings.xml'), 'utf8');
+    const newtabHtml = fs.readFileSync(path.join(ROOT, 'assets/ui/newtab.html'), 'utf8');
+    const mainJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/MainActivity.java'), 'utf8');
+    const tabMgrJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/BrowserTabManager.java'), 'utf8');
+    const adBlockJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AdBlocker.java'), 'utf8');
+    const bgServiceJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/BackgroundMediaService.java'), 'utf8');
+    const adHosts = fs.readFileSync(path.join(ROOT, 'assets/filters/ad_hosts.txt'), 'utf8')
+        .split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#'));
+    const cosmeticsJs = fs.readFileSync(path.join(ROOT, 'assets/inject/ad_cosmetics.js'), 'utf8');
+    const mediaHelperJs = fs.readFileSync(path.join(ROOT, 'assets/inject/media_helper.js'), 'utf8');
+
+    assert.ok(manifest.includes('package="org.svaira.browser"'));
+    assert.ok(stringsXml.includes('<string name="app_name">Svaira</string>'));
+    assert.ok(newtabHtml.includes('Your Web. Your Rules.'));
+    assert.ok(adHosts.length >= 800, 'Expected >= 800 cleaned ad hosts');
+    assert.ok(!adHosts.includes('bing.com') && !adHosts.includes('t.co'), 'Must not block search/shorteners');
+    assert.ok(adBlockJava.includes('matchesAdUrlPattern') && adBlockJava.includes('blockedResponseFor'));
+    assert.ok(adBlockJava.includes('getRecentBlockedJson') && adBlockJava.includes('AppLogger.log("AdBlock"'));
+    assert.ok(cosmeticsJs.includes('MutationObserver') && cosmeticsJs.includes('.ytp-skip-ad-button'));
+
+    assert.ok(manifest.includes('android:supportsPictureInPicture="true"'));
+    assert.ok(manifest.includes('BackgroundMediaService') && manifest.includes('mediaPlayback'));
+    assert.ok(mainJava.includes('enterPictureInPictureMode') && mainJava.includes('onUserLeaveHint'));
+    assert.ok(mainJava.includes('onPictureInPictureModeChanged'));
+    assert.ok(tabMgrJava.includes('class BgAwareWebView') && tabMgrJava.includes('onWindowVisibilityChanged'));
+    assert.ok(bgServiceJava.includes('FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK'));
+    assert.ok(mediaHelperJs.includes('__svairaSetBgPlay') && mediaHelperJs.includes('__svairaGetMediaState'));
+});
+
+test('6. Diagnostic AppLogger & Panel UI Controls for PiP, Background Play & Logs', () => {
+    const loggerJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AppLogger.java'), 'utf8');
+    const mainJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/MainActivity.java'), 'utf8');
+    const panelHtml = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.html'), 'utf8');
+    const panelJs = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.js'), 'utf8');
+
+    assert.ok(loggerJava.includes('svaira_debug.log') && loggerJava.includes('[REDACTED]'));
+    assert.ok(mainJava.includes('public String getLogsJson()') && mainJava.includes('public void copyLogs()'));
+    assert.ok(mainJava.includes('public void clearLogs()') && mainJava.includes('public void enterPiP()'));
+    assert.ok(mainJava.includes('public void toggleBackgroundPlay('));
+
+    assert.ok(panelHtml.includes('data-view="logs"') && panelHtml.includes('id="view-logs"'));
+    assert.ok(panelHtml.includes('id="btnSiteEnterPiP"') && panelHtml.includes('id="flagBgPlay"'));
+    assert.ok(panelHtml.includes('id="recentBlockedList"') && panelHtml.includes('id="setBgPlayDefault"'));
+    assert.ok(panelJs.includes('renderLogsView') && panelJs.includes('applyLogFilter'));
+});
