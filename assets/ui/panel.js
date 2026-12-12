@@ -17,6 +17,14 @@
     var streamBuffers = {};
     var activeStreamEl = {};
     var pendingExtractedCallback = null;
+    var activeInlineMode = null;
+
+    function setStreamingState(streaming) {
+        var stopBtn = byId('btnStopPrompt');
+        var sendBtn = byId('btnSendPrompt');
+        if (stopBtn) stopBtn.style.display = streaming ? 'inline-block' : 'none';
+        if (sendBtn) sendBtn.style.display = streaming ? 'none' : 'inline-block';
+    }
 
     function byId(id) { return document.getElementById(id); }
     function escapeHtml(s) {
@@ -136,6 +144,7 @@
                 allowInsertDraft: Boolean(o.isDraft)
             });
             if (bridge) {
+                setStreamingState(true);
                 bridge.streamAiChat(reqId, promptObj.system, JSON.stringify(chatMessages));
             }
         };
@@ -179,12 +188,20 @@
 
         var slot = activeStreamEl[reqId];
         if (!slot) return;
+        setStreamingState(false);
         var finalTxt = fullText || streamBuffers[reqId] || '';
         slot.body.innerHTML = window.AiPrompts.renderSafeMarkdown(finalTxt);
         chatMessages.push({ role: 'assistant', content: finalTxt });
 
         var actions = slot.actions;
         actions.innerHTML = '';
+        if (bridge && bridge.copyText && finalTxt) {
+            var cpBtn = document.createElement('button');
+            cpBtn.className = 'chip-btn';
+            cpBtn.textContent = '📋 Copy';
+            cpBtn.onclick = function () { bridge.copyText('Svaira AI', finalTxt); };
+            actions.appendChild(cpBtn);
+        }
         if (slot.options.allowHighlight && bridge) {
             var hlBtn = document.createElement('button');
             hlBtn.className = 'chip-btn';
@@ -221,6 +238,7 @@
             groupReqId = null;
             return;
         }
+        setStreamingState(false);
         var slot = activeStreamEl[reqId];
         if (slot) {
             slot.body.innerHTML = '<div style="color:#f87171;">⚠️ ' + escapeHtml(errMsg) + '</div>';
@@ -251,31 +269,91 @@
         });
     };
 
-    byId('btnTranslatePage').onclick = function () {
-        var lang = prompt('Translate page/selection to which language?', 'English') || 'English';
-        ensurePageExtracted('copilot', function (ctx) {
-            if (!ctx || (!ctx.selection && !ctx.text)) {
-                appendChatMsg('ai', 'Open a page or select text to translate.');
-                return;
-            }
-            sendUserAiMessage('Translate to ' + lang, { customPromptObj: window.AiPrompts.buildTranslatePrompt(ctx, lang) });
-        });
-    };
+    function closeInlinePrompt() {
+        activeInlineMode = null;
+        var card = byId('inlinePromptCard');
+        if (card) card.style.display = 'none';
+    }
 
-    byId('btnDraftReply').onclick = function () {
-        var instr = prompt('What should I draft for the page input field?', 'Write a concise helpful response') || '';
-        if (!instr) return;
-        ensurePageExtracted('copilot', function (ctx) {
-            sendUserAiMessage('Draft: ' + instr, {
-                customPromptObj: window.AiPrompts.buildDraftReplyPrompt(instr, ctx),
-                isDraft: true
+    function submitInlinePrompt(overrideVal) {
+        var val = (overrideVal != null ? String(overrideVal) : (byId('inlinePromptInput').value || '')).trim();
+        var mode = activeInlineMode;
+        closeInlinePrompt();
+        if (!mode) return;
+        if (mode === 'translate') {
+            var lang = val || 'English';
+            ensurePageExtracted('copilot', function (ctx) {
+                if (!ctx || (!ctx.selection && !ctx.text)) {
+                    appendChatMsg('ai', 'Open a page or select text to translate.');
+                    return;
+                }
+                sendUserAiMessage('Translate to ' + lang, { customPromptObj: window.AiPrompts.buildTranslatePrompt(ctx, lang) });
             });
+        } else if (mode === 'draft') {
+            var instr = val || 'Write a concise helpful response';
+            ensurePageExtracted('copilot', function (ctx) {
+                sendUserAiMessage('Draft: ' + instr, {
+                    customPromptObj: window.AiPrompts.buildDraftReplyPrompt(instr, ctx),
+                    isDraft: true
+                });
+            });
+        }
+    }
+
+    function openInlinePrompt(mode) {
+        activeInlineMode = mode;
+        var card = byId('inlinePromptCard');
+        var title = byId('inlinePromptTitle');
+        var chips = byId('inlinePromptChips');
+        var input = byId('inlinePromptInput');
+        if (!card || !chips || !input) return;
+        chips.innerHTML = '';
+        var presets = [];
+        if (mode === 'translate') {
+            title.textContent = '🌐 Translate Page / Selection To';
+            input.placeholder = 'Target language (e.g. Hindi, English, Spanish)';
+            input.value = 'English';
+            presets = ['English', 'Hindi', 'Spanish', 'French', 'German', 'Japanese'];
+        } else {
+            title.textContent = '✍ Draft Reply for Page Input';
+            input.placeholder = 'Describe what you want to write...';
+            input.value = '';
+            presets = ['Polite thank you', 'Concise professional reply', 'Ask a follow-up question'];
+        }
+        presets.forEach(function (label) {
+            var b = document.createElement('button');
+            b.className = 'chip-btn';
+            b.textContent = label;
+            b.onclick = function () { submitInlinePrompt(label); };
+            chips.appendChild(b);
         });
-    };
+        card.style.display = 'flex';
+        input.focus();
+    }
+
+    byId('btnInlinePromptCancel').onclick = closeInlinePrompt;
+    byId('btnInlinePromptGo').onclick = function () { submitInlinePrompt(null); };
+    byId('inlinePromptInput').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            submitInlinePrompt(null);
+        }
+    });
+
+    byId('btnTranslatePage').onclick = function () { openInlinePrompt('translate'); };
+    byId('btnDraftReply').onclick = function () { openInlinePrompt('draft'); };
 
     byId('btnClearChat').onclick = function () {
+        if (bridge && bridge.cancelAiStream) bridge.cancelAiStream();
+        setStreamingState(false);
         chatMessages = [];
         byId('chatFeed').innerHTML = '';
+        closeInlinePrompt();
+    };
+
+    byId('btnStopPrompt').onclick = function () {
+        if (bridge && bridge.cancelAiStream) bridge.cancelAiStream();
+        setStreamingState(false);
     };
 
     byId('btnSendPrompt').onclick = function () {
@@ -285,6 +363,12 @@
         inp.value = '';
         sendUserAiMessage(q, { useActivePage: true });
     };
+    byId('copilotPromptInput').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            byId('btnSendPrompt').click();
+        }
+    });
 
     // Tabs view & AI Grouping
     var groupReqId = null;
@@ -471,14 +555,23 @@
             var row = document.createElement('div');
             row.className = 'list-item';
             if (currentLibSub === 'downloads') {
-                row.innerHTML = '<div style="min-width:0;flex:1;"><div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(it.filename) + '</div><div style="font-size:11px;color:#94a3b8;">' + escapeHtml(it.status) + ' • ' + escapeHtml(it.mimeType || '') + '</div></div>';
-            } else {
-                row.innerHTML = '<div style="min-width:0;flex:1;"><div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(it.title || it.url) + '</div><div style="font-size:11px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(it.url) + '</div></div>'
-                    + (currentLibSub === 'bookmarks' ? '<button class="btn-secondary" data-del="1">✕</button>' : '');
+                row.innerHTML = '<div style="min-width:0;flex:1;"><div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(it.filename) + '</div><div style="font-size:11px;color:#94a3b8;">' + escapeHtml(it.status) + ' • ' + escapeHtml(it.mimeType || '') + '</div></div>'
+                    + '<button class="btn-secondary" data-del="1">✕</button>';
                 row.onclick = function (e) {
                     if (e.target && e.target.dataset && e.target.dataset.del) {
                         e.stopPropagation();
-                        bridge.removeBookmark(it.url);
+                        if (bridge.deleteDownloadRecord) bridge.deleteDownloadRecord(it.id);
+                        renderLibrary();
+                    }
+                };
+            } else {
+                row.innerHTML = '<div style="min-width:0;flex:1;"><div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(it.title || it.url) + '</div><div style="font-size:11px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(it.url) + '</div></div>'
+                    + '<button class="btn-secondary" data-del="1">✕</button>';
+                row.onclick = function (e) {
+                    if (e.target && e.target.dataset && e.target.dataset.del) {
+                        e.stopPropagation();
+                        if (currentLibSub === 'bookmarks') bridge.removeBookmark(it.url);
+                        else if (currentLibSub === 'history' && bridge.deleteHistoryEntry) bridge.deleteHistoryEntry(it.url);
                         renderLibrary();
                         return;
                     }
@@ -504,6 +597,12 @@
         byId('btnSiteEnterPiP').onclick = function () { bridge.enterPiP(); };
         byId('btnSiteToggleBgPlay').onclick = function () {
             bridge.toggleBackgroundPlay(!bgActive);
+        };
+        byId('btnSiteShare').onclick = function () {
+            if (bridge.shareUrl && info.url) bridge.shareUrl(info.title || '', info.url);
+        };
+        byId('btnSiteCopyUrl').onclick = function () {
+            if (bridge.copyText && info.url) bridge.copyText('Page URL', info.url);
         };
 
         var map = [

@@ -223,3 +223,51 @@ test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App Gi
     assert.ok(panelJs.includes('https://aistudio.google.com/app/apikey') && panelJs.includes('https://platform.openai.com/api-keys'));
     assert.ok(panelJs.includes('triggerUpdateCheck') && panelJs.includes('onAppUpdateChecked'));
 });
+
+test('8. Stability, Privacy, Markdown Code Preservation, Inline Copilot Prompt & Runtime Perm Fixes', () => {
+    const adBlockJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AdBlocker.java'), 'utf8');
+    const aiJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AiClient.java'), 'utf8');
+    const loggerJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/AppLogger.java'), 'utf8');
+    const tabMgrJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/BrowserTabManager.java'), 'utf8');
+    const mainJava = fs.readFileSync(path.join(ROOT, 'src/org/svaira/browser/MainActivity.java'), 'utf8');
+    const cosmeticsJs = fs.readFileSync(path.join(ROOT, 'assets/inject/ad_cosmetics.js'), 'utf8');
+    const mediaJs = fs.readFileSync(path.join(ROOT, 'assets/inject/media_helper.js'), 'utf8');
+    const panelHtml = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.html'), 'utf8');
+    const panelJs = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.js'), 'utf8');
+
+    // RenderSafeMarkdown must preserve fenced & inline code blocks without <br> or <strong> injection
+    const mdHtml = AiPrompts.renderSafeMarkdown('Intro\n```\nconst a = "**raw**";\n- item\n```\nEnd');
+    assert.ok(mdHtml.includes('<pre class="ai-code">const a = &quot;**raw**&quot;;\n- item</pre>'));
+    assert.ok(!mdHtml.includes('<pre class="ai-code">const a = &quot;<strong>'));
+
+    // AdBlocker blocks first-party ad subdomains (e.g. ads.youtube.com) & returns {} for .json
+    assert.ok(adBlockJava.includes('!lowerHost.equals(pageHost) && matchesBlockedHost(lowerHost)'));
+    assert.ok(adBlockJava.includes('path.endsWith(".json")'));
+
+    // AiClient guards against JSONObject.NULL -> "null" string & handles non-SSE fallback
+    assert.ok(aiJava.includes('!delta.isNull("content")') && aiJava.includes('extractNonSseText'));
+
+    // AppLogger redacts GitHub PATs & Bearer tokens too
+    assert.ok(loggerJava.includes('github_pat_') && loggerJava.includes('Bearer'));
+
+    // BrowserTabManager restricts app.local to ui/, disables 3P cookies in incognito, & tracks active media
+    assert.ok(tabMgrJava.includes('!path.startsWith("ui/")'));
+    assert.ok(tabMgrJava.includes('setAcceptThirdPartyCookies(tab.webView, false)'));
+    assert.ok(tabMgrJava.includes('hasActiveMediaInBgTabs'));
+
+    // MainActivity runtime camera/mic perms, multi-file chooser, WebChromeClient on panel, and media-gated BG service
+    assert.ok(mainJava.includes('Manifest.permission.CAMERA') && mainJava.includes('Manifest.permission.RECORD_AUDIO'));
+    assert.ok(mainJava.includes('pendingPermDeny') && mainJava.includes('getClipData()'));
+    assert.ok(mainJava.includes('uiOverlayWebView.setWebChromeClient'));
+    assert.ok(mainJava.includes('hasActiveMediaInBgTabs()') && mainJava.includes('pendingPipRestore'));
+    assert.ok(mainJava.includes('public void copyText(') && mainJava.includes('public void shareUrl('));
+
+    // Cosmetics & MediaHelper improvements
+    assert.ok(cosmeticsJs.includes("this.__svairaCleanText = null") && cosmeticsJs.includes("'response'"));
+    assert.ok(mediaJs.includes('webkitVisibilityState') && mediaJs.includes('fallbackPlaying'));
+
+    // Panel UI inline translate/draft prompt, stop button, copy & share actions
+    assert.ok(panelHtml.includes('id="inlinePromptCard"') && panelHtml.includes('id="btnStopPrompt"'));
+    assert.ok(panelHtml.includes('id="btnSiteShare"') && panelHtml.includes('id="btnSiteCopyUrl"'));
+    assert.ok(!panelJs.includes("prompt('Translate") && panelJs.includes('openInlinePrompt'));
+});

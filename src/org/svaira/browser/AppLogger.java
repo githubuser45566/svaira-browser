@@ -25,7 +25,7 @@ final class AppLogger {
     private static final SimpleDateFormat TIME_FMT =
             new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US);
     private static final Pattern SECRET_REDACT =
-            Pattern.compile("(sk-[A-Za-z0-9_\\-]{8,}|AIza[0-9A-Za-z_\\-]{12,}|gsk_[A-Za-z0-9]{10,})");
+            Pattern.compile("(sk-[A-Za-z0-9_\\-]{8,}|AIza[0-9A-Za-z_\\-]{12,}|gsk_[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|Bearer\\s+[A-Za-z0-9._\\-]{12,})");
 
     private static volatile File logFile;
     private static volatile boolean initialized = false;

@@ -10,6 +10,10 @@
         Object.getOwnPropertyDescriptor(document, 'hidden');
     var visDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState') ||
         Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    var wkHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'webkitHidden') ||
+        Object.getOwnPropertyDescriptor(document, 'webkitHidden');
+    var wkVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'webkitVisibilityState') ||
+        Object.getOwnPropertyDescriptor(document, 'webkitVisibilityState');
 
     function shouldKeepVisible() {
         return window.__svairaBgPlayEnabled || window.__svairaPipActive;
@@ -26,11 +30,23 @@
                     configurable: true,
                     get: function () { return 'visible'; }
                 });
+                Object.defineProperty(document, 'webkitHidden', {
+                    configurable: true,
+                    get: function () { return false; }
+                });
+                Object.defineProperty(document, 'webkitVisibilityState', {
+                    configurable: true,
+                    get: function () { return 'visible'; }
+                });
             } else {
                 if (hiddenDesc) Object.defineProperty(document, 'hidden', hiddenDesc);
                 else delete document.hidden;
                 if (visDesc) Object.defineProperty(document, 'visibilityState', visDesc);
                 else delete document.visibilityState;
+                if (wkHiddenDesc) Object.defineProperty(document, 'webkitHidden', wkHiddenDesc);
+                else delete document.webkitHidden;
+                if (wkVisDesc) Object.defineProperty(document, 'webkitVisibilityState', wkVisDesc);
+                else delete document.webkitVisibilityState;
             }
         } catch (_) {}
     }
@@ -54,10 +70,14 @@
         var videos = document.querySelectorAll('video');
         var best = null;
         var bestArea = -1;
+        var fallbackPlaying = null;
         for (var i = 0; i < videos.length; i++) {
             var v = videos[i];
             if (!v.paused && !v.ended && v.readyState >= 2) {
-                return v;
+                if ((v.videoWidth || 0) > 0 || (v.videoHeight || 0) > 0) {
+                    return v;
+                }
+                if (!fallbackPlaying) fallbackPlaying = v;
             }
             var rect = v.getBoundingClientRect ? v.getBoundingClientRect() : null;
             var area = rect ? (rect.width * rect.height) : ((v.videoWidth || 0) * (v.videoHeight || 0));
@@ -66,7 +86,7 @@
                 best = v;
             }
         }
-        return best;
+        return fallbackPlaying || best;
     }
 
     function cleanupPipDom() {

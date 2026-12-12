@@ -162,7 +162,11 @@
             if (typeof XMLHttpRequest !== 'undefined') {
                 var origOpen = XMLHttpRequest.prototype.open;
                 XMLHttpRequest.prototype.open = function (method, url) {
-                    try { this.__svairaUrl = String(url || ''); } catch (_) {}
+                    try {
+                        this.__svairaUrl = String(url || '');
+                        this.__svairaCleanText = null;
+                        this.__svairaCleanResp = null;
+                    } catch (_) {}
                     return origOpen.apply(this, arguments);
                 };
                 var respTextDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
@@ -171,12 +175,38 @@
                         configurable: true,
                         get: function () {
                             var raw = respTextDesc.get.call(this);
-                            if (this.__svairaUrl && this.__svairaUrl.indexOf('/youtubei/v1/') !== -1 && hasAdKeyString(raw)) {
+                            if (this.readyState === 4 && this.__svairaUrl && this.__svairaUrl.indexOf('/youtubei/v1/') !== -1 && hasAdKeyString(raw)) {
                                 try {
                                     if (!this.__svairaCleanText) {
                                         this.__svairaCleanText = JSON.stringify(stripYtAds(JSON.parse(raw), 0));
                                     }
                                     return this.__svairaCleanText;
+                                } catch (_) {}
+                            }
+                            return raw;
+                        }
+                    });
+                }
+                var respDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
+                if (respDesc && respDesc.get) {
+                    Object.defineProperty(XMLHttpRequest.prototype, 'response', {
+                        configurable: true,
+                        get: function () {
+                            var raw = respDesc.get.call(this);
+                            if (this.readyState === 4 && this.__svairaUrl && this.__svairaUrl.indexOf('/youtubei/v1/') !== -1) {
+                                try {
+                                    if (typeof raw === 'string' && hasAdKeyString(raw)) {
+                                        if (!this.__svairaCleanText) {
+                                            this.__svairaCleanText = JSON.stringify(stripYtAds(JSON.parse(raw), 0));
+                                        }
+                                        return this.__svairaCleanText;
+                                    }
+                                    if (raw && typeof raw === 'object' && this.responseType === 'json') {
+                                        if (!this.__svairaCleanResp) {
+                                            this.__svairaCleanResp = stripYtAds(raw, 0);
+                                        }
+                                        return this.__svairaCleanResp;
+                                    }
                                 } catch (_) {}
                             }
                             return raw;

@@ -37,6 +37,17 @@
         <button class="chip-btn" id="btnDraftReply">✍ Draft Reply</button>
         <button class="chip-btn" id="btnClearChat">🧹 Clear</button>
       </div>
+      <div class="card" id="inlinePromptCard" style="display:none;">
+        <div class="row">
+          <div id="inlinePromptTitle" style="font-size:12px;font-weight:700;color:#22d3ee;">Action</div>
+          <button class="btn-close" id="btnInlinePromptCancel" style="width:24px;height:24px;font-size:11px;">✕</button>
+        </div>
+        <div class="action-strip" id="inlinePromptChips"></div>
+        <div class="row">
+          <input type="text" class="input" id="inlinePromptInput" placeholder="Enter value...">
+          <button class="btn-primary" id="btnInlinePromptGo">Go</button>
+        </div>
+      </div>
       <div class="chat-feed" id="chatFeed"></div>
     </section>
 
@@ -96,6 +107,8 @@
       <div class="action-strip">
         <button class="chip-btn primary" id="btnSiteEnterPiP">📺 Enter PiP</button>
         <button class="chip-btn" id="btnSiteToggleBgPlay">🎧 Background Play</button>
+        <button class="chip-btn" id="btnSiteShare">↗ Share</button>
+        <button class="chip-btn" id="btnSiteCopyUrl">📋 Copy URL</button>
       </div>
       <div class="card">
         <div class="toggle-row"><span>🛡 Ad &amp; Tracker Blocker</span><input type="checkbox" id="flagAdblock"></div>
@@ -204,6 +217,7 @@
 
   <footer class="chat-composer" id="copilotComposer">
     <input type="text" id="copilotPromptInput" placeholder="Ask Copilot anything about this page...">
+    <button class="btn-secondary" id="btnStopPrompt" style="display:none;">⏹ Stop</button>
     <button class="btn-primary" id="btnSendPrompt">Send</button>
   </footer>
 

@@ -167,3 +167,4 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--cyan); }
   color: #cbd5e1; white-space: pre-wrap; word-break: break-word;
   overflow-y: auto; max-height: 360px;
 }
+#inlinePromptCard { display: flex; flex-direction: column; gap: 8px; }

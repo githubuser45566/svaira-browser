@@ -58,8 +58,9 @@ final class AiClient {
                 JSONObject body = new JSONObject();
 
                 if ("gemini".equals(prov)) {
+                    String geminiModel = effectiveModel.replaceFirst("^models/", "");
                     String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
-                            + effectiveModel + ":streamGenerateContent?alt=sse";
+                            + geminiModel + ":streamGenerateContent?alt=sse";
                     url = new URL(endpoint);
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestProperty("x-goog-api-key", cleanKey);
@@ -110,6 +111,9 @@ final class AiClient {
                 }
 
                 StringBuilder full = new StringBuilder();
+                StringBuilder nonSseBody = new StringBuilder();
+                boolean sawSse = false;
+                String sseError = null;
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = br.readLine()) != null) {
@@ -117,19 +121,43 @@ final class AiClient {
                         String trimmed = line.trim();
                         if (trimmed.isEmpty() || trimmed.startsWith(":")) continue;
                         if (trimmed.startsWith("data:")) {
+                            sawSse = true;
                             String jsonPart = trimmed.substring(5).trim();
                             if ("[DONE]".equals(jsonPart)) break;
+                            String errMsg = extractSseError(jsonPart);
+                            if (errMsg != null) {
+                                sseError = errMsg;
+                                break;
+                            }
                             String delta = extractSseDelta(prov, jsonPart);
                             if (delta != null && !delta.isEmpty()) {
                                 full.append(delta);
                                 listener.onChunk(requestId, delta);
                             }
+                        } else if (!sawSse && nonSseBody.length() < 65536) {
+                            nonSseBody.append(trimmed);
                         }
                     }
                 }
-                if (activeSeq.get() == mySeq) {
-                    listener.onDone(requestId, full.toString());
+                if (activeSeq.get() != mySeq) return;
+                if (sseError != null) {
+                    listener.onError(requestId, sseError);
+                    return;
                 }
+                if (!sawSse && nonSseBody.length() > 0) {
+                    String single = extractNonSseText(prov, nonSseBody.toString());
+                    if (single != null && !single.isEmpty()) {
+                        full.append(single);
+                        listener.onChunk(requestId, single);
+                    } else {
+                        String errMsg = extractSseError(nonSseBody.toString());
+                        if (errMsg != null) {
+                            listener.onError(requestId, errMsg);
+                            return;
+                        }
+                    }
+                }
+                listener.onDone(requestId, full.toString());
             } catch (Exception e) {
                 if (activeSeq.get() == mySeq) {
                     listener.onError(requestId, "Request failed: " + (e.getMessage() != null ? e.getMessage() : "Network error"));
@@ -224,21 +252,63 @@ final class AiClient {
                     JSONObject content = cands.getJSONObject(0).optJSONObject("content");
                     JSONArray parts = content != null ? content.optJSONArray("parts") : null;
                     if (parts != null && parts.length() > 0) {
-                        return parts.getJSONObject(0).optString("text", "");
+                        JSONObject p0 = parts.getJSONObject(0);
+                        if (!p0.isNull("text")) {
+                            return p0.optString("text", "");
+                        }
                     }
                 }
             } else if ("anthropic".equals(prov)) {
                 if ("content_block_delta".equals(obj.optString("type"))) {
                     JSONObject delta = obj.optJSONObject("delta");
-                    return delta != null ? delta.optString("text", "") : "";
+                    if (delta != null && !delta.isNull("text")) {
+                        return delta.optString("text", "");
+                    }
                 }
             } else {
                 JSONArray choices = obj.optJSONArray("choices");
                 if (choices != null && choices.length() > 0) {
                     JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
-                    if (delta != null && delta.has("content")) {
+                    if (delta != null && delta.has("content") && !delta.isNull("content")) {
                         return delta.optString("content", "");
                     }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private static String extractSseError(String jsonStr) {
+        try {
+            JSONObject obj = new JSONObject(jsonStr);
+            JSONObject err = obj.optJSONObject("error");
+            if (err != null) {
+                String msg = !err.isNull("message") ? err.optString("message", "") : "";
+                return msg.isEmpty() ? "API returned an error stream." : msg;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static String extractNonSseText(String prov, String jsonStr) {
+        try {
+            JSONObject obj = new JSONObject(jsonStr);
+            if ("gemini".equals(prov)) {
+                return extractSseDelta(prov, jsonStr);
+            }
+            if ("anthropic".equals(prov)) {
+                JSONArray content = obj.optJSONArray("content");
+                if (content != null && content.length() > 0) {
+                    JSONObject c0 = content.optJSONObject(0);
+                    if (c0 != null && !c0.isNull("text")) return c0.optString("text", "");
+                }
+                return "";
+            }
+            JSONArray choices = obj.optJSONArray("choices");
+            if (choices != null && choices.length() > 0) {
+                JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
+                if (msg != null && !msg.isNull("content")) {
+                    return msg.optString("content", "");
                 }
             }
         } catch (Exception ignored) {}

@@ -113,16 +113,26 @@
 
     function renderSafeMarkdown(md) {
         var safe = escapeHtml(String(md || ''));
+        var codeTokens = [];
         safe = safe.replace(/```([\s\S]*?)```/g, function (_, code) {
-            return '<pre class="ai-code">' + code.trim() + '</pre>';
+            var idx = codeTokens.length;
+            codeTokens.push('<pre class="ai-code">' + code.replace(/^\n+|\n+$/g, '') + '</pre>');
+            return '@@SVAIRACODE' + idx + '@@';
         });
-        safe = safe.replace(/`([^`]+)`/g, '<code class="ai-inline-code">$1</code>');
+        safe = safe.replace(/`([^`]+)`/g, function (_, code) {
+            var idx = codeTokens.length;
+            codeTokens.push('<code class="ai-inline-code">' + code + '</code>');
+            return '@@SVAIRACODE' + idx + '@@';
+        });
         safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
         safe = safe.replace(/^### (.+)$/gm, '<h4>$1</h4>');
         safe = safe.replace(/^## (.+)$/gm, '<h3>$1</h3>');
         safe = safe.replace(/^\s*[-*] (.+)$/gm, '<li>$1</li>');
         safe = safe.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>').replace(/<\/ul>\s*<ul>/g, '');
         safe = safe.replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br>');
+        safe = safe.replace(/@@SVAIRACODE(\d+)@@/g, function (_, i) {
+            return codeTokens[Number(i)] || '';
+        });
         return '<p>' + safe + '</p>';
     }
 

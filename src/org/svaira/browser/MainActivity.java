@@ -42,7 +42,10 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -112,11 +115,13 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private ValueCallback<Uri[]> pendingFileChooserCb;
     private Runnable pendingPermAllow;
+    private Runnable pendingPermDeny;
     private long lastBackPressMs = 0;
     private long justLeftPipAtMs = 0;
     private boolean autoPipEnabled = true;
     private boolean panelVisible = false;
     private boolean inPipMode = false;
+    private boolean pendingPipRestore = false;
     private boolean lastAutoPipFlag = false;
     private boolean lastPipPlayingState = false;
     private String lastPipAspectKey = "";
@@ -185,7 +190,8 @@ public class MainActivity extends Activity {
             if (tabManager == null || intent == null || !Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
             BrowserTabManager.BrowserTab active = tabManager.getActiveTab();
             boolean keepBg = tabManager.hasAnyBgPlayTab();
-            if (keepBg && active != null) {
+            boolean hasActiveMedia = customVideoView != null || tabManager.hasActiveMediaInBgTabs();
+            if (keepBg && hasActiveMedia && active != null) {
                 active.webView.keepAliveInBackground = true;
                 active.webView.onResume();
                 BackgroundMediaService.startOrUpdate(MainActivity.this, active.title, true);
@@ -406,7 +412,18 @@ public class MainActivity extends Activity {
         findInput.setTextColor(Color.WHITE);
         findInput.setTextSize(14);
         findInput.setSingleLine(true);
+        findInput.setImeOptions(EditorInfo.IME_ACTION_NEXT);
         findInput.setBackgroundColor(Color.TRANSPARENT);
+        findInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_NEXT
+                    || actionId == EditorInfo.IME_ACTION_SEARCH
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                BrowserTabManager.BrowserTab t = tabManager != null ? tabManager.getActiveTab() : null;
+                if (t != null) t.webView.findNext(true);
+                return true;
+            }
+            return false;
+        });
         LinearLayout.LayoutParams findIpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         findBar.addView(findInput, findIpLp);
 
@@ -652,7 +669,11 @@ public class MainActivity extends Activity {
     private void handleOmniboxSubmit(String raw) {
         if (raw == null || raw.trim().isEmpty()) return;
         String q = raw.trim();
-        if (q.startsWith("@ai ") || q.startsWith("@AI ")) {
+        if ("@ai".equalsIgnoreCase(q)) {
+            openPanelView("copilot");
+            return;
+        }
+        if (q.length() >= 4 && "@ai ".equalsIgnoreCase(q.substring(0, 4))) {
             launchAiQueryInPanel(q.substring(4).trim(), false);
             return;
         }
@@ -767,6 +788,36 @@ public class MainActivity extends Activity {
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
         uiOverlayWebView.addJavascriptInterface(new UiBridge(), "SvairaBridge");
+        uiOverlayWebView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                result.confirm();
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
+                final EditText input = new EditText(MainActivity.this);
+                input.setText(defaultValue != null ? defaultValue : "");
+                new AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setView(input)
+                        .setPositiveButton("OK", (d, w) -> result.confirm(input.getText().toString()))
+                        .setNegativeButton("Cancel", (d, w) -> result.cancel())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;
+            }
+
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage cm) {
+                if (cm != null && cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    AppLogger.log("Panel-JS", cm.message() + " (" + cm.sourceId() + ":" + cm.lineNumber() + ")");
+                }
+                return super.onConsoleMessage(cm);
+            }
+        });
         uiOverlayWebView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -899,6 +950,8 @@ public class MainActivity extends Activity {
     private void openFindBar() {
         findBar.setVisibility(View.VISIBLE);
         findInput.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(findInput, InputMethodManager.SHOW_IMPLICIT);
     }
 
     private void closeFindBar() {
@@ -926,11 +979,27 @@ public class MainActivity extends Activity {
                 .setTitle("Site Permission Request")
                 .setMessage(origin + " requests access to " + permLabel + ".")
                 .setPositiveButton("Allow", (d, w) -> {
-                    if (permLabel.contains("location") && Build.VERSION.SDK_INT >= 23
-                            && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                        pendingPermAllow = onAllow;
-                        requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_RUNTIME_PERM);
-                        return;
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        List<String> needed = new ArrayList<>();
+                        if (permLabel.contains("location")
+                                && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                            needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                        }
+                        if (permLabel.contains("camera")
+                                && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                            needed.add(Manifest.permission.CAMERA);
+                        }
+                        if (permLabel.contains("microphone")
+                                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            needed.add(Manifest.permission.RECORD_AUDIO);
+                        }
+                        if (!needed.isEmpty()) {
+                            if (pendingPermDeny != null) pendingPermDeny.run();
+                            pendingPermAllow = onAllow;
+                            pendingPermDeny = onDeny;
+                            requestPermissions(needed.toArray(new String[0]), REQ_RUNTIME_PERM);
+                            return;
+                        }
                     }
                     onAllow.run();
                 })
@@ -957,9 +1026,22 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_FILE_CHOOSER) {
-            Uri[] res = (resultCode == RESULT_OK && data != null && data.getData() != null)
-                    ? new Uri[]{data.getData()}
-                    : WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            Uri[] res = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                    int count = data.getClipData().getItemCount();
+                    res = new Uri[count];
+                    for (int i = 0; i < count; i++) {
+                        res[i] = data.getClipData().getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    res = new Uri[]{data.getData()};
+                } else {
+                    res = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+                }
+            } else {
+                res = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            }
             if (pendingFileChooserCb != null) {
                 pendingFileChooserCb.onReceiveValue(res);
                 pendingFileChooserCb = null;
@@ -975,11 +1057,21 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_RUNTIME_PERM && pendingPermAllow != null) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (requestCode == REQ_RUNTIME_PERM) {
+            boolean allGranted = grantResults.length > 0;
+            for (int r : grantResults) {
+                if (r != PackageManager.PERMISSION_GRANTED) {
+                    allGranted = false;
+                    break;
+                }
+            }
+            if (allGranted && pendingPermAllow != null) {
                 pendingPermAllow.run();
+            } else if (!allGranted && pendingPermDeny != null) {
+                pendingPermDeny.run();
             }
             pendingPermAllow = null;
+            pendingPermDeny = null;
         }
     }
 
@@ -1226,8 +1318,10 @@ public class MainActivity extends Activity {
         inPipMode = isInPictureInPictureMode;
         if (isInPictureInPictureMode) {
             justLeftPipAtMs = 0;
+            pendingPipRestore = false;
         } else {
             justLeftPipAtMs = System.currentTimeMillis();
+            pendingPipRestore = true;
         }
         if (bottomBar != null) {
             bottomBar.setVisibility((isInPictureInPictureMode || customVideoView != null) ? View.GONE : View.VISIBLE);
@@ -1276,7 +1370,8 @@ public class MainActivity extends Activity {
             if (active != null) {
                 active.webView.keepAliveInBackground = inPipMode || active.backgroundPlay || tabManager.isGlobalBackgroundPlay();
                 active.webView.onResume();
-                if (!inPipMode) {
+                if (!inPipMode && pendingPipRestore) {
+                    pendingPipRestore = false;
                     tabManager.restoreAfterPip(active);
                 }
             }
@@ -1292,9 +1387,10 @@ public class MainActivity extends Activity {
         mediaPollHandler.removeCallbacks(mediaPollRunnable);
         boolean isPip = (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) || inPipMode;
         boolean keepBg = tabManager != null && tabManager.hasAnyBgPlayTab();
+        boolean hasActiveMedia = customVideoView != null || (tabManager != null && tabManager.hasActiveMediaInBgTabs());
         BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
         if (!isPip) {
-            if (keepBg && active != null) {
+            if (keepBg && hasActiveMedia && active != null) {
                 active.webView.keepAliveInBackground = true;
                 active.webView.onResume();
                 BackgroundMediaService.startOrUpdate(this, active.title, true);
@@ -1302,7 +1398,7 @@ public class MainActivity extends Activity {
                 active.webView.onPause();
             }
         }
-        AppLogger.log("Lifecycle", "onPause (pip=" + isPip + ", bgPlay=" + keepBg + ")");
+        AppLogger.log("Lifecycle", "onPause (pip=" + isPip + ", bgPlay=" + keepBg + ", activeMedia=" + hasActiveMedia + ")");
         super.onPause();
     }
 
@@ -1310,23 +1406,24 @@ public class MainActivity extends Activity {
     protected void onStop() {
         inPipMode = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
         boolean keepBg = tabManager != null && tabManager.hasAnyBgPlayTab();
+        boolean hasActiveMedia = customVideoView != null || (tabManager != null && tabManager.hasActiveMediaInBgTabs());
         BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
         boolean screenOn = isScreenInteractive();
         boolean dismissedPip = screenOn && justLeftPipAtMs > 0 && (System.currentTimeMillis() - justLeftPipAtMs) < 2000L;
         if (!inPipMode && active != null && tabManager != null) {
             tabManager.setPipVisualMode(active, false);
-            if (dismissedPip || !keepBg) {
+            if (dismissedPip || !keepBg || !hasActiveMedia) {
                 active.webView.keepAliveInBackground = false;
-                tabManager.controlActiveMedia("pause");
+                if (dismissedPip) tabManager.controlActiveMedia("pause");
                 active.webView.onPause();
-                if (dismissedPip) BackgroundMediaService.stopService(this);
+                if (dismissedPip || !hasActiveMedia) BackgroundMediaService.stopService(this);
             } else {
                 active.webView.keepAliveInBackground = true;
                 active.webView.onResume();
                 BackgroundMediaService.startOrUpdate(this, active.title, true);
             }
         }
-        AppLogger.log("Lifecycle", "onStop (pip=" + inPipMode + ", bgPlay=" + keepBg + ", dismissedPip=" + dismissedPip + ")");
+        AppLogger.log("Lifecycle", "onStop (pip=" + inPipMode + ", bgPlay=" + keepBg + ", activeMedia=" + hasActiveMedia + ", dismissedPip=" + dismissedPip + ")");
         super.onStop();
     }
 
@@ -1509,8 +1606,7 @@ public class MainActivity extends Activity {
                 else if ("darkWeb".equals(flagName)) tabManager.setTabDarkWeb(t.id, value);
                 else if ("jsEnabled".equals(flagName)) tabManager.setTabJsEnabled(t.id, value);
                 else if ("backgroundPlay".equals(flagName)) {
-                    tabManager.setTabBackgroundPlay(t.id, value);
-                    updateAutoPipParams();
+                    toggleBackgroundPlayState(value);
                 }
                 else db.saveSitePermissionFlag(t.url, flagName, value);
             });
@@ -1615,8 +1711,47 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void deleteHistoryEntry(String url) {
+            db.deleteHistoryEntry(url);
+        }
+
+        @JavascriptInterface
         public String getDownloadsJson() {
             return db.getDownloadsJson().toString();
+        }
+
+        @JavascriptInterface
+        public void deleteDownloadRecord(long id) {
+            db.deleteDownloadRecord(id);
+        }
+
+        @JavascriptInterface
+        public void copyText(String label, String text) {
+            runOnUiThread(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText(label != null ? label : "Svaira", text != null ? text : ""));
+                        Toast.makeText(MainActivity.this, "Copied to clipboard", Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void shareUrl(String title, String url) {
+            runOnUiThread(() -> {
+                if (url == null || url.trim().isEmpty()) return;
+                try {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    if (title != null && !title.trim().isEmpty()) {
+                        send.putExtra(Intent.EXTRA_SUBJECT, title.trim());
+                    }
+                    send.putExtra(Intent.EXTRA_TEXT, url.trim());
+                    startActivity(Intent.createChooser(send, "Share page"));
+                } catch (Exception ignored) {}
+            });
         }
 
         @JavascriptInterface

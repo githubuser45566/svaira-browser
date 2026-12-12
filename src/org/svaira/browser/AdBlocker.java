@@ -93,11 +93,10 @@ final class AdBlocker {
         if (!pageHost.isEmpty() && allowlistedSites.contains(pageHost)) return false;
 
         String rawUrl = requestUri.toString();
-        boolean isFirstParty = !pageHost.isEmpty() &&
-                (lowerHost.equals(pageHost) || lowerHost.endsWith("." + pageHost));
+        boolean isFirstParty = isSameSite(lowerHost, pageHost);
 
         String reason = null;
-        if (!isFirstParty && matchesBlockedHost(lowerHost)) {
+        if (!lowerHost.equals(pageHost) && matchesBlockedHost(lowerHost)) {
             reason = "host:" + lowerHost;
         } else if (matchesAdUrlPattern(requestUri, rawUrl, isFirstParty)) {
             reason = "pattern:" + lowerHost + (requestUri.getPath() == null ? "" : requestUri.getPath());
@@ -114,7 +113,8 @@ final class AdBlocker {
     boolean matchesAdUrlPattern(Uri uri, String rawUrl, boolean isFirstParty) {
         if (uri == null || rawUrl == null) return false;
         String path = uri.getPath();
-        String pathAndQuery = (path == null ? "" : path) + (uri.getQuery() == null ? "" : ("?" + uri.getQuery()));
+        String query = uri.getEncodedQuery();
+        String pathAndQuery = (path == null ? "" : path) + (query == null ? "" : ("?" + query));
         if (FIRST_PARTY_AD_PATH.matcher(pathAndQuery).find()) {
             return true;
         }
@@ -220,7 +220,7 @@ final class AdBlocker {
             return emptyBlockedResponse(requestOrigin, allowHeaders);
         }
         String path = uri != null && uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
-        if (path.contains("/youtubei/v1/") || path.contains("/get_midroll_info")) {
+        if (path.contains("/youtubei/v1/") || path.contains("/get_midroll_info") || path.endsWith(".json")) {
             byte[] json = "{}".getBytes(StandardCharsets.UTF_8);
             return new WebResourceResponse(
                     "application/json",
@@ -285,5 +285,27 @@ final class AdBlocker {
         String s = raw == null ? "" : raw.trim().toLowerCase(Locale.US);
         if (s.startsWith("www.")) s = s.substring(4);
         return s;
+    }
+
+    private static boolean isSameSite(String reqHost, String pageHost) {
+        if (reqHost == null || reqHost.isEmpty() || pageHost == null || pageHost.isEmpty()) return false;
+        if (reqHost.equals(pageHost) || reqHost.endsWith("." + pageHost) || pageHost.endsWith("." + reqHost)) {
+            return true;
+        }
+        String reqBase = baseDomainHint(reqHost);
+        String pageBase = baseDomainHint(pageHost);
+        return !reqBase.isEmpty() && reqBase.equals(pageBase);
+    }
+
+    private static String baseDomainHint(String host) {
+        String[] parts = host.split("\\.");
+        if (parts.length <= 2) return host;
+        String last = parts[parts.length - 1];
+        String secondLast = parts[parts.length - 2];
+        // Handle common 2-label ccSLDs like .co.uk, .co.in, .com.au
+        if (parts.length >= 3 && last.length() == 2 && secondLast.length() <= 3) {
+            return parts[parts.length - 3] + "." + secondLast + "." + last;
+        }
+        return secondLast + "." + last;
     }
 }

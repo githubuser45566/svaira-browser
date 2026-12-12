@@ -182,6 +182,7 @@ final class BrowserTabManager {
         if (tab.isIncognito) {
             ws.setSaveFormData(false);
             ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+            CookieManager.getInstance().setAcceptThirdPartyCookies(tab.webView, false);
         }
 
         tab.webView.setFindListener((activeMatchOrdinal, numberOfMatches, isDoneCounting) -> {
@@ -376,8 +377,8 @@ final class BrowserTabManager {
                 }
                 JSONObject perms = db.getSitePermissions(tab.url);
                 boolean allowPopup = perms.optBoolean("popups", false);
-                if (!allowPopup) {
-                    AppLogger.log("AdBlock", "Blocked popup window on " + tab.url);
+                if (isDialog && !allowPopup) {
+                    AppLogger.log("AdBlock", "Blocked popup dialog on " + tab.url);
                     return false;
                 }
                 BrowserTab child = createTab(START_PAGE_URL, tab.isIncognito, true);
@@ -628,6 +629,15 @@ final class BrowserTabManager {
         return false;
     }
 
+    boolean hasActiveMediaInBgTabs() {
+        for (BrowserTab t : tabs) {
+            if ((globalBackgroundPlay || t.backgroundPlay) && (t.hasPlayingMedia || t.hasMediaElement)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void setTabJsEnabled(String tabId, boolean enabled) {
         BrowserTab t = getTabById(tabId);
         if (t == null) return;
@@ -794,7 +804,7 @@ final class BrowserTabManager {
     WebResourceResponse serveLocalAsset(String rawPath) {
         String path = rawPath == null ? "ui/newtab.html" : rawPath.replaceFirst("^/+", "");
         if (path.isEmpty()) path = "ui/newtab.html";
-        if (path.contains("..")) return null;
+        if (path.contains("..") || !path.startsWith("ui/")) return null;
         try {
             InputStream is = context.getAssets().open(path);
             String mime = "text/html";
