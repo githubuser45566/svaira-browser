@@ -1276,7 +1276,9 @@ public class MainActivity extends Activity {
             if (active != null) {
                 active.webView.keepAliveInBackground = inPipMode || active.backgroundPlay || tabManager.isGlobalBackgroundPlay();
                 active.webView.onResume();
-                if (!inPipMode) tabManager.setPipVisualMode(active, false);
+                if (!inPipMode) {
+                    tabManager.restoreAfterPip(active);
+                }
             }
         }
         BackgroundMediaService.stopService(this);

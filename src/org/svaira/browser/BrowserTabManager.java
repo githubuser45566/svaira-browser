@@ -602,6 +602,14 @@ final class BrowserTabManager {
         );
     }
 
+    void restoreAfterPip(BrowserTab tab) {
+        if (tab == null || tab.url == null || tab.url.startsWith("https://app.local/")) return;
+        tab.webView.evaluateJavascript(
+                "window.__svairaRestoreAfterPip && window.__svairaRestoreAfterPip();",
+                null
+        );
+    }
+
     private static String findHeaderIgnoreCase(Map<String, String> headers, String target) {
         if (headers == null || target == null) return null;
         String exact = headers.get(target);

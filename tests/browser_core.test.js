@@ -196,7 +196,9 @@ test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App Gi
     assert.ok(adBlockJava.includes('/ytcs/adinteraction'), 'Block YouTube adinteraction telemetry');
     assert.ok(tabMgrJava.includes('findHeaderIgnoreCase(reqHeaders, "Origin")'), 'Pass request Origin header cleanly to AdBlocker');
     assert.ok(tabMgrJava.includes('Access-Control-Request-Headers') && tabMgrJava.includes('setPipVisualMode'));
-    assert.ok(mediaJs.includes('__svairaSetPipMode') && mediaJs.includes('__svairaSeekMedia'));
+    assert.ok(mediaJs.includes('__svairaSetPipMode') && mediaJs.includes('__svairaSeekMedia') && mediaJs.includes('__svairaRestoreAfterPip'));
+    assert.ok(cosmeticsJs.includes('XMLHttpRequest') && cosmeticsJs.includes('hasAdKeyString') && !cosmeticsJs.includes('.ytp-ad-module,'), 'Hook XHR/JSON deeply and keep Skip Ad button clickable');
+    assert.ok(mainJava.includes('restoreAfterPip'), 'Resume playing video cleanly after expanding from PiP');
     assert.ok(loggerJava.includes('lastDedupeKey'));
     assert.ok(tabMgrJava.includes('doUpdateVisitedHistory') && tabMgrJava.includes('hasMediaElement'));
     assert.ok(mainJava.includes('setAutoEnterEnabled') && mainJava.includes('updateAutoPipParams'));

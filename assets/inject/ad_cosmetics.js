@@ -23,7 +23,6 @@
             'ytm-companion-slot-renderer, ad-slot-renderer, [layout="VIDEO_DISPLAY_COMPANION_AD"],',
             'ytm-video-with-context-renderer:has(ad-badge-view-model),',
             'ytm-reel-shelf-renderer:has(ytm-ad-slot-renderer),',
-            '.ytp-ad-module, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout,',
             '.ytp-ad-overlay-container, .ytp-ad-text-overlay, .ytp-ad-image-overlay,',
             '.fc-ab-root, .fc-dialog-container {',
             '  display: none !important;',
@@ -39,21 +38,32 @@
 
     var isYoutube = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$/i.test(location.hostname || '');
 
+    function hasAdKeyString(str) {
+        return typeof str === 'string' && (
+            str.indexOf('adPlacements') !== -1 ||
+            str.indexOf('playerAds') !== -1 ||
+            str.indexOf('adSlots') !== -1 ||
+            str.indexOf('adSlotRenderer') !== -1 ||
+            str.indexOf('promotedSparkles') !== -1
+        );
+    }
+
     function stripYtAds(obj, depth) {
         if (!obj || typeof obj !== 'object') return obj;
-        if ((depth || 0) > 6) return obj;
+        var d = depth || 0;
+        if (d > 12) return obj;
         try {
             if (Array.isArray(obj)) {
                 for (var i = obj.length - 1; i >= 0; i--) {
                     var item = obj[i];
                     if (item && typeof item === 'object' && (
                         item.adSlotRenderer || item.promotedSparklesWebRenderer ||
-                        item.promotedVideoRenderer || item.companionAdRenderer ||
-                        item.inFeedAdLayoutRenderer
+                        item.promotedSparklesTextSearchRenderer || item.promotedVideoRenderer ||
+                        item.companionAdRenderer || item.inFeedAdLayoutRenderer
                     )) {
                         obj.splice(i, 1);
                     } else {
-                        stripYtAds(item, (depth || 0) + 1);
+                        stripYtAds(item, d + 1);
                     }
                 }
                 return obj;
@@ -65,7 +75,7 @@
             var keys = Object.keys(obj);
             for (var k = 0; k < keys.length; k++) {
                 var val = obj[keys[k]];
-                if (val && typeof val === 'object') stripYtAds(val, (depth || 0) + 1);
+                if (val && typeof val === 'object') stripYtAds(val, d + 1);
             }
         } catch (_) {}
         return obj;
@@ -84,12 +94,21 @@
         } catch (_) {}
 
         try {
+            if (window.ytInitialData) stripYtAds(window.ytInitialData, 0);
+            var cachedInitData = window.ytInitialData;
+            Object.defineProperty(window, 'ytInitialData', {
+                configurable: true,
+                get: function () { return cachedInitData; },
+                set: function (v) { cachedInitData = stripYtAds(v, 0); }
+            });
+        } catch (_) {}
+
+        try {
             var origParse = JSON.parse;
             JSON.parse = function () {
+                var raw = arguments[0];
                 var parsed = origParse.apply(this, arguments);
-                if (parsed && typeof parsed === 'object' && (
-                    parsed.adPlacements || parsed.playerAds || parsed.adSlots || parsed.adBreakHeartbeatParams
-                )) {
+                if (hasAdKeyString(raw) && parsed && typeof parsed === 'object') {
                     stripYtAds(parsed, 0);
                 }
                 return parsed;
@@ -99,7 +118,7 @@
         try {
             if (typeof window.fetch === 'function') {
                 var origFetch = window.fetch;
-                window.fetch = function (input, init) {
+                window.fetch = function (input) {
                     var urlStr = '';
                     try { urlStr = typeof input === 'string' ? input : (input && input.url) || ''; } catch (_) {}
                     if (urlStr.indexOf('/youtubei/v1/player/ad_break') !== -1 || urlStr.indexOf('/get_midroll_info') !== -1) {
@@ -113,18 +132,57 @@
                         return p.then(function (resp) {
                             try {
                                 if (!resp || !resp.clone) return resp;
-                                var ct = (resp.headers && resp.headers.get && resp.headers.get('content-type')) || '';
-                                if (ct.indexOf('json') === -1 && urlStr.indexOf('/youtubei/v1/player') === -1) return resp;
                                 var origJson = resp.json;
-                                resp.json = function () {
-                                    return origJson.call(this).then(function (data) { return stripYtAds(data, 0); });
-                                };
+                                if (typeof origJson === 'function') {
+                                    resp.json = function () {
+                                        return origJson.call(this).then(function (data) { return stripYtAds(data, 0); });
+                                    };
+                                }
+                                var origText = resp.text;
+                                if (typeof origText === 'function') {
+                                    resp.text = function () {
+                                        return origText.call(this).then(function (txt) {
+                                            if (hasAdKeyString(txt)) {
+                                                try { return JSON.stringify(stripYtAds(JSON.parse(txt), 0)); } catch (_) {}
+                                            }
+                                            return txt;
+                                        });
+                                    };
+                                }
                             } catch (_) {}
                             return resp;
                         });
                     }
                     return p;
                 };
+            }
+        } catch (_) {}
+
+        try {
+            if (typeof XMLHttpRequest !== 'undefined') {
+                var origOpen = XMLHttpRequest.prototype.open;
+                XMLHttpRequest.prototype.open = function (method, url) {
+                    try { this.__svairaUrl = String(url || ''); } catch (_) {}
+                    return origOpen.apply(this, arguments);
+                };
+                var respTextDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
+                if (respTextDesc && respTextDesc.get) {
+                    Object.defineProperty(XMLHttpRequest.prototype, 'responseText', {
+                        configurable: true,
+                        get: function () {
+                            var raw = respTextDesc.get.call(this);
+                            if (this.__svairaUrl && this.__svairaUrl.indexOf('/youtubei/v1/') !== -1 && hasAdKeyString(raw)) {
+                                try {
+                                    if (!this.__svairaCleanText) {
+                                        this.__svairaCleanText = JSON.stringify(stripYtAds(JSON.parse(raw), 0));
+                                    }
+                                    return this.__svairaCleanText;
+                                } catch (_) {}
+                            }
+                            return raw;
+                        }
+                    });
+                }
             }
         } catch (_) {}
     }
@@ -137,15 +195,18 @@
 
     function attachPlayerObserver() {
         if (typeof MutationObserver === 'undefined') return;
-        var player = document.querySelector('#movie_player, .html5-video-player, ytd-player');
-        if (player && !player.__svairaObserved) {
-            player.__svairaObserved = true;
-            new MutationObserver(scheduleSweep).observe(player, {
-                childList: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ['class']
-            });
+        var targets = document.querySelectorAll('#movie_player, .html5-video-player, #player-container-id, ytm-player');
+        for (var i = 0; i < targets.length; i++) {
+            var el = targets[i];
+            if (el && !el.__svairaObserved) {
+                el.__svairaObserved = true;
+                new MutationObserver(scheduleSweep).observe(el, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['class']
+                });
+            }
         }
     }
 
@@ -165,9 +226,9 @@
                 }
 
                 var inAd = Boolean(document.querySelector(
-                    '.ad-showing, .ad-interrupting, #movie_player .ytp-ad-player-overlay, ' +
-                    '#movie_player .ytp-ad-player-overlay-layout, #player-container-id .ad-showing, ' +
-                    'ytm-player .ad-showing, ytm-ad-skip-button'
+                    '.ad-showing, .ad-interrupting, #player-container-id ad-badge-view-model, ' +
+                    'ytm-player ad-badge-view-model, ytm-ad-skip-button, .ytp-ad-preview-container, ' +
+                    '#movie_player .ytp-ad-player-overlay, #movie_player .ytp-ad-player-overlay-layout'
                 ));
                 var vids = document.querySelectorAll('#movie_player video, .html5-video-player video, #player-container-id video, .ad-showing video, .ad-interrupting video');
                 for (var i = 0; i < vids.length; i++) {
@@ -197,7 +258,6 @@
                 }
             }
 
-            // Hide empty fixed ad/nag overlays blocking viewport
             var fcRoot = document.querySelector('.fc-ab-root');
             if (fcRoot) fcRoot.remove();
             if (document.body && document.body.style.overflow === 'hidden') {
@@ -218,7 +278,7 @@
         sweepTimer = setTimeout(function () {
             sweepTimer = 0;
             sweepAdNodes();
-        }, 80);
+        }, 60);
     }
 
     sweepAdNodes();
