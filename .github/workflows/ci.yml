@@ -6,6 +6,7 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -28,6 +29,20 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;34.0.0'
+
+      - name: Resolve pinned Android build-tools 34.0.0
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?ANDROID_HOME or ANDROID_SDK_ROOT not set}}"
+          BT_DIR="${SDK_ROOT}/build-tools/34.0.0"
+          test -d "$BT_DIR"
+          echo "ANDROID_BUILD_TOOLS_DIR=$BT_DIR" >> "$GITHUB_ENV"
+          PLATFORM_DIR=$(ls -d "$SDK_ROOT"/platforms/android-* | sort -V | tail -n 1)
+          ln -sf "$PLATFORM_DIR/android.jar" android.jar
+
       - name: Validate scripts and run unit tests
         run: |
           bash -n build_apk.sh
@@ -36,18 +51,58 @@ jobs:
           done
           node --test tests/browser_core.test.js
 
-      - name: Locate Android SDK & build APK
+      - name: Restore persistent signing keyring
+        env:
+          SVAIRA_KEYSTORE_B64: ${{ secrets.SVAIRA_KEYSTORE_B64 }}
+          SVAIRA_KEY_ALIAS_SECRET: ${{ secrets.SVAIRA_KEY_ALIAS }}
+          SVAIRA_KS_PASS_SECRET: ${{ secrets.SVAIRA_KS_PASS }}
+          SVAIRA_KEY_PASS_SECRET: ${{ secrets.SVAIRA_KEY_PASS }}
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
-          PLATFORM_DIR=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -n 1)
-          ln -sf "$PLATFORM_DIR/android.jar" android.jar
-          bash build_apk.sh
+          if [ -n "$SVAIRA_KEYSTORE_B64" ]; then
+            printf '%s' "$SVAIRA_KEYSTORE_B64" | base64 -d > release.keystore
+            chmod 600 release.keystore
+            echo "SVAIRA_KEYSTORE=$PWD/release.keystore" >> "$GITHUB_ENV"
+            echo "SVAIRA_KEY_ALIAS=$SVAIRA_KEY_ALIAS_SECRET" >> "$GITHUB_ENV"
+            echo "SVAIRA_KS_PASS=$SVAIRA_KS_PASS_SECRET" >> "$GITHUB_ENV"
+            echo "SVAIRA_KEY_PASS=$SVAIRA_KEY_PASS_SECRET" >> "$GITHUB_ENV"
+            echo "KEYRING_MODE=release" >> "$GITHUB_ENV"
+          elif [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
+            chmod 600 debug.keystore
+            echo "KEYRING_MODE=persistent-debug" >> "$GITHUB_ENV"
+          else
+            if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+              echo "::error::Release tag builds require SVAIRA_KEYSTORE_B64 or ANDROID_DEBUG_KEYSTORE_B64 secret so updates share the same signing certificate."
+              exit 1
+            fi
+            echo "KEYRING_MODE=ephemeral-debug" >> "$GITHUB_ENV"
+            echo "::notice::No keystore secret configured; using ephemeral debug.keystore for CI verification."
+          fi
+
+      - name: Build & sign APK
+        run: bash build_apk.sh
+
+      - name: Verify persistent signing certificate
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.SVAIRA_CERT_SHA256 }}
+        run: |
+          SIG_OUT=$("$ANDROID_BUILD_TOOLS_DIR/apksigner" verify --print-certs Svaira.apk)
+          echo "$SIG_OUT"
+          if [ -n "$EXPECTED_CERT_SHA256" ]; then
+            NORM_EXPECTED=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+            if ! echo "$SIG_OUT" | tr -d ':' | tr '[:upper:]' '[:lower:]' | grep -q "$NORM_EXPECTED"; then
+              echo "::error::Svaira.apk certificate does not match SVAIRA_CERT_SHA256!"
+              exit 1
+            fi
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: svaira-apk
           path: Svaira.apk
-          if-no-files-found: error
+          retention-days: 7
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')

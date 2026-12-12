@@ -22,7 +22,11 @@ find_build_tools_dir() {
 }
 
 if bt_dir="$(find_build_tools_dir)"; then
-  export PATH="$PATH:$bt_dir"
+  if [ -n "${ANDROID_BUILD_TOOLS_DIR:-}" ]; then
+    export PATH="$bt_dir:$PATH"
+  else
+    export PATH="$PATH:$bt_dir"
+  fi
 fi
 
 SIGN_MODE="debug"
@@ -75,6 +79,14 @@ zipalign -p -f 4 build/unaligned.apk build/aligned.apk
 
 OUT_APK="${SVAIRA_OUT_APK:-$APP_DIR/Svaira.apk}"
 if [ "$SIGN_MODE" = "release" ]; then
+  echo "=== Signing release APK with SVAIRA_KEYSTORE ==="
+  if [ ! -f "$SVAIRA_KEYSTORE" ]; then
+    echo "Error: SVAIRA_KEYSTORE '$SVAIRA_KEYSTORE' does not exist." >&2
+    exit 1
+  fi
+  : "${SVAIRA_KEY_ALIAS:?Set SVAIRA_KEY_ALIAS for release signing}"
+  : "${SVAIRA_KS_PASS:?Set SVAIRA_KS_PASS for release signing}"
+  : "${SVAIRA_KEY_PASS:?Set SVAIRA_KEY_PASS for release signing}"
   apksigner sign \
     --ks "$SVAIRA_KEYSTORE" \
     --ks-pass "pass:${SVAIRA_KS_PASS}" \
@@ -110,13 +122,14 @@ else
 fi
 
 echo "=== STEP 7: Verifying signature & alignment ==="
-apksigner verify --verbose "$OUT_APK"
+apksigner verify --verbose --print-certs "$OUT_APK"
 zipalign -c -v 4 "$OUT_APK"
 
 if [ -d "/sdcard/Download" ] && [ -w "/sdcard/Download" ]; then
   mkdir -p /sdcard/Download/Svaira
   cp -f "$OUT_APK" /sdcard/Download/Svaira/Svaira.apk
   chmod 644 /sdcard/Download/Svaira/Svaira.apk
+  rm -f /sdcard/Download/Svaira.apk
   echo "Copied APK to /sdcard/Download/Svaira/Svaira.apk"
 fi
 echo "SUCCESS: Svaira APK ready at $OUT_APK"

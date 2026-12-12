@@ -15,7 +15,16 @@
 > **Prerequisites:** Android SDK platform `android.jar` (API 30+), `build-tools` (`aapt`, `d8`, `zipalign`, `apksigner`), JDK, and Node.js. Copy or symlink `android.jar` into the repository root before building.
 
 ```bash
-node --test tests/browser_core.test.js
+node --test --test-isolation=none tests/browser_core.test.js
 bash -n build_apk.sh
 bash build_apk.sh
 ```
+
+## Signing Keyring (Local & GitHub Actions)
+
+`build_apk.sh` matches the StreamSutra signing pattern:
+- **Local builds:** Uses `debug.keystore` by default (generated once and kept persistent locally, gitignored via `*.keystore`), or release signing when `SVAIRA_KEYSTORE`, `SVAIRA_KEY_ALIAS`, `SVAIRA_KS_PASS`, and `SVAIRA_KEY_PASS` are exported.
+- **GitHub Actions releases:** Add your base64-encoded keystore to repository Secrets so every CI release shares the same Android signing certificate:
+  - **Persistent Debug Keystore:** set `ANDROID_DEBUG_KEYSTORE_B64` (e.g. `base64 -w 0 debug.keystore`)
+  - **Release Keystore:** set `SVAIRA_KEYSTORE_B64`, `SVAIRA_KEY_ALIAS`, `SVAIRA_KS_PASS`, `SVAIRA_KEY_PASS`
+  - **Optional Fingerprint Check:** set `SVAIRA_CERT_SHA256` (for `v1.0.0`/`v1.0.1` local debug key: `0bc49671912ff3eb416197bb3aee677e55a15f522a5a35480d43e3059a44068a`)
