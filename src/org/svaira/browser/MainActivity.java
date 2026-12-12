@@ -28,6 +28,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -112,6 +113,8 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> pendingFileChooserCb;
     private Runnable pendingPermAllow;
     private long lastBackPressMs = 0;
+    private long justLeftPipAtMs = 0;
+    private boolean autoPipEnabled = true;
     private boolean panelVisible = false;
     private boolean inPipMode = false;
     private boolean lastAutoPipFlag = false;
@@ -176,6 +179,21 @@ public class MainActivity extends Activity {
         }
     };
 
+    private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (tabManager == null || intent == null || !Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
+            BrowserTabManager.BrowserTab active = tabManager.getActiveTab();
+            boolean keepBg = tabManager.hasAnyBgPlayTab();
+            if (keepBg && active != null) {
+                active.webView.keepAliveInBackground = true;
+                active.webView.onResume();
+                BackgroundMediaService.startOrUpdate(MainActivity.this, active.title, true);
+                AppLogger.log("BGPlay", "Screen OFF — keeping media active in background");
+            }
+        }
+    };
+
     private static final class SuggestionItem {
         final String label;
         final String actionType; // "ai", "search", "url"
@@ -233,7 +251,11 @@ public class MainActivity extends Activity {
         tabManager = new BrowserTabManager(this, tabStage, db, adBlocker, new BrowserTabManager.HostCallbacks() {
             @Override
             public void onActiveTabUpdated(BrowserTabManager.BrowserTab tab) {
-                runOnUiThread(() -> syncChromeForTab(tab));
+                runOnUiThread(() -> {
+                    syncChromeForTab(tab);
+                    mediaPollHandler.removeCallbacks(mediaPollRunnable);
+                    mediaPollHandler.postDelayed(mediaPollRunnable, 400);
+                });
             }
 
             @Override
@@ -315,18 +337,23 @@ public class MainActivity extends Activity {
         pipFilter.addAction(ACTION_PIP_REWIND);
         pipFilter.addAction(ACTION_PIP_TOGGLE);
         pipFilter.addAction(ACTION_PIP_FORWARD);
+        IntentFilter screenFilter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= 33) {
             // 0x2 = Context.RECEIVER_EXPORTED, 0x4 = Context.RECEIVER_NOT_EXPORTED (absent from API 30 compile jar)
             registerReceiver(downloadReceiver, dlFilter, 2);
             registerReceiver(bgMediaReceiver, bgFilter, 4);
             registerReceiver(pipActionReceiver, pipFilter, 4);
+            registerReceiver(screenOffReceiver, screenFilter, 2);
         } else {
             registerReceiver(downloadReceiver, dlFilter);
             registerReceiver(bgMediaReceiver, bgFilter);
             registerReceiver(pipActionReceiver, pipFilter);
+            registerReceiver(screenOffReceiver, screenFilter);
         }
 
-        boolean defaultBgPlay = getSharedPreferences(PREF_SETTINGS, MODE_PRIVATE).getBoolean("background_play", false);
+        SharedPreferences initPrefs = getSharedPreferences(PREF_SETTINGS, MODE_PRIVATE);
+        boolean defaultBgPlay = initPrefs.getBoolean("background_play", true);
+        autoPipEnabled = initPrefs.getBoolean("auto_pip", true);
         tabManager.setGlobalBackgroundPlay(defaultBgPlay);
 
         String launchUrl = extractIntentUrl(getIntent());
@@ -1102,12 +1129,20 @@ public class MainActivity extends Activity {
         return builder.build();
     }
 
+    private boolean isScreenInteractive() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     private void updateAutoPipParams() {
         if (!isPipSupportedDevice()) return;
         BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
-        boolean bgPlay = tabManager != null && (tabManager.isGlobalBackgroundPlay() || (active != null && active.backgroundPlay));
         boolean isPlaying = customVideoView != null || (active != null && active.hasPlayingVideo);
-        boolean autoEnter = !bgPlay && isPlaying;
+        boolean autoEnter = autoPipEnabled && isPlaying;
         Rational r = computePipAspectRatio(active);
         String aspectKey = r.getNumerator() + ":" + r.getDenominator();
         if (autoEnter == lastAutoPipFlag && isPlaying == lastPipPlayingState && aspectKey.equals(lastPipAspectKey)) {
@@ -1174,15 +1209,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (tabManager == null) return;
+        if (tabManager == null || !autoPipEnabled) return;
+        if (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode()) return;
+        if (!isScreenInteractive()) return;
         BrowserTabManager.BrowserTab active = tabManager.getActiveTab();
-        boolean bgPlay = tabManager.isGlobalBackgroundPlay() || (active != null && active.backgroundPlay);
         boolean hasVideo = customVideoView != null || (active != null && active.hasPlayingVideo);
-        if (hasVideo && !bgPlay && isPipSupportedDevice()) {
+        if (hasVideo && isPipSupportedDevice()) {
             AppLogger.log("PiP", "Auto-entering PiP on user leave (video active)");
             enterPipMode();
-        } else if (hasVideo && bgPlay) {
-            AppLogger.log("PiP", "Skipping auto-PiP on user leave: Background Play enabled");
         }
     }
 
@@ -1190,6 +1224,11 @@ public class MainActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPipMode = isInPictureInPictureMode;
+        if (isInPictureInPictureMode) {
+            justLeftPipAtMs = 0;
+        } else {
+            justLeftPipAtMs = System.currentTimeMillis();
+        }
         if (bottomBar != null) {
             bottomBar.setVisibility((isInPictureInPictureMode || customVideoView != null) ? View.GONE : View.VISIBLE);
         }
@@ -1224,6 +1263,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         inPipMode = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
+        if (!inPipMode) justLeftPipAtMs = 0;
         if (bottomBar != null) {
             bottomBar.setVisibility((inPipMode || customVideoView != null) ? View.GONE : View.VISIBLE);
         }
@@ -1269,19 +1309,22 @@ public class MainActivity extends Activity {
         inPipMode = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
         boolean keepBg = tabManager != null && tabManager.hasAnyBgPlayTab();
         BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
+        boolean screenOn = isScreenInteractive();
+        boolean dismissedPip = screenOn && justLeftPipAtMs > 0 && (System.currentTimeMillis() - justLeftPipAtMs) < 2000L;
         if (!inPipMode && active != null && tabManager != null) {
             tabManager.setPipVisualMode(active, false);
-            if (!keepBg) {
+            if (dismissedPip || !keepBg) {
                 active.webView.keepAliveInBackground = false;
                 tabManager.controlActiveMedia("pause");
                 active.webView.onPause();
+                if (dismissedPip) BackgroundMediaService.stopService(this);
             } else {
                 active.webView.keepAliveInBackground = true;
                 active.webView.onResume();
                 BackgroundMediaService.startOrUpdate(this, active.title, true);
             }
         }
-        AppLogger.log("Lifecycle", "onStop (pip=" + inPipMode + ", bgPlay=" + keepBg + ")");
+        AppLogger.log("Lifecycle", "onStop (pip=" + inPipMode + ", bgPlay=" + keepBg + ", dismissedPip=" + dismissedPip + ")");
         super.onStop();
     }
 
@@ -1291,6 +1334,7 @@ public class MainActivity extends Activity {
         try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(bgMediaReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(pipActionReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(screenOffReceiver); } catch (Exception ignored) {}
         BackgroundMediaService.stopService(this);
         if (appUpdater != null) appUpdater.destroy();
         if (aiClient != null) aiClient.cancelAll();
@@ -1607,7 +1651,8 @@ public class MainActivity extends Activity {
                 o.put("customUrl", prefs.getString("ai_custom_url", ""));
                 o.put("searchEngine", prefs.getString("search_engine", "duckduckgo"));
                 o.put("autoAiOnSearch", prefs.getBoolean("auto_ai_on_search", true));
-                o.put("backgroundPlay", prefs.getBoolean("background_play", false));
+                o.put("autoPip", prefs.getBoolean("auto_pip", true));
+                o.put("backgroundPlay", prefs.getBoolean("background_play", true));
                 JSONObject keys = new JSONObject();
                 for (String p : new String[]{"gemini", "openai", "anthropic", "openrouter", "custom"}) {
                     keys.put(p, keyStore.getMaskedKey(p));
@@ -1633,10 +1678,21 @@ public class MainActivity extends Activity {
                 if (o.has("customUrl")) ed.putString("ai_custom_url", o.optString("customUrl"));
                 if (o.has("searchEngine")) ed.putString("search_engine", o.optString("searchEngine", "duckduckgo"));
                 if (o.has("autoAiOnSearch")) ed.putBoolean("auto_ai_on_search", o.optBoolean("autoAiOnSearch", true));
+                if (o.has("autoPip")) {
+                    boolean ap = o.optBoolean("autoPip", true);
+                    ed.putBoolean("auto_pip", ap);
+                    runOnUiThread(() -> {
+                        autoPipEnabled = ap;
+                        updateAutoPipParams();
+                    });
+                }
                 if (o.has("backgroundPlay")) {
-                    boolean bg = o.optBoolean("backgroundPlay", false);
+                    boolean bg = o.optBoolean("backgroundPlay", true);
                     ed.putBoolean("background_play", bg);
-                    runOnUiThread(() -> tabManager.setGlobalBackgroundPlay(bg));
+                    runOnUiThread(() -> {
+                        tabManager.setGlobalBackgroundPlay(bg);
+                        updateAutoPipParams();
+                    });
                 }
                 ed.apply();
             } catch (Exception ignored) {}

@@ -202,7 +202,12 @@ test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App Gi
     assert.ok(mainJava.includes('setAutoEnterEnabled') && mainJava.includes('updateAutoPipParams'));
     assert.ok(mainJava.includes('SCREEN_ORIENTATION_SENSOR_LANDSCAPE') && mainJava.includes('enterVideoFullscreen'));
     assert.ok(mainJava.includes('RemoteAction') && mainJava.includes('ACTION_PIP_TOGGLE') && mainJava.includes('onStop()'));
-    assert.ok(mainJava.includes('!bgPlay && isPlaying'), 'Background Play takes precedence over Auto-PiP');
+    assert.ok(mainJava.includes('autoPipEnabled && isPlaying'), 'Auto-PiP active by default for playing video');
+    assert.ok(mainJava.includes('getBoolean("background_play", true)') && mainJava.includes('getBoolean("auto_pip", true)'), 'Both PiP and Background Play enabled by default');
+    assert.ok(mainJava.includes('ACTION_SCREEN_OFF') && mainJava.includes('isScreenInteractive'), 'Screen off preserves background playback');
+    assert.ok(panelHtml.includes('id="setAutoPipDefault"') && panelJs.includes('setAutoPipDefault'));
+    assert.ok(cosmeticsJs.includes('ytInitialPlayerResponse') && cosmeticsJs.includes('adPlacements'), 'Strip YouTube player JSON ad placements');
+    assert.ok(adBlockJava.includes('/youtubei/v1/player/ad_break') && adBlockJava.includes('application/json'), 'Return empty JSON for YouTube ad_break');
     assert.ok(mainJava.includes('6000L'));
     assert.ok(cosmeticsJs.includes('__svairaSweepAds') && cosmeticsJs.includes('#movie_player'));
 

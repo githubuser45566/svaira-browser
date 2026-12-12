@@ -612,7 +612,8 @@
         byId('setCustomUrlInput').value = settingsCache.customUrl || '';
         byId('setSearchEngine').value = settingsCache.searchEngine || 'duckduckgo';
         byId('setAutoAiSearch').checked = settingsCache.autoAiOnSearch !== false;
-        byId('setBgPlayDefault').checked = Boolean(settingsCache.backgroundPlay);
+        byId('setAutoPipDefault').checked = settingsCache.autoPip !== false;
+        byId('setBgPlayDefault').checked = settingsCache.backgroundPlay !== false;
         byId('setApiKeyInput').value = '';
         if (bridge.getAppVersionName) {
             byId('appVersionBadge').textContent = 'v' + bridge.getAppVersionName();
@@ -700,6 +701,7 @@
             customUrl: byId('setCustomUrlInput').value.trim(),
             searchEngine: byId('setSearchEngine').value,
             autoAiOnSearch: byId('setAutoAiSearch').checked,
+            autoPip: byId('setAutoPipDefault').checked,
             backgroundPlay: byId('setBgPlayDefault').checked
         };
         payload[prov + 'Model'] = byId('setModelInput').value.trim();

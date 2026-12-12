@@ -278,6 +278,11 @@ final class BrowserTabManager {
                 tab.videoWidth = 0;
                 tab.videoHeight = 0;
                 applySiteSettingsForTab(tab, url);
+                if (url != null && !url.startsWith("https://app.local/")) {
+                    if (tab.adBlockEnabled) injectAssetScript(tab.webView, getAdCosmeticsJs());
+                    injectAssetScript(tab.webView, getMediaHelperJs());
+                    applyBgPlayJs(tab);
+                }
                 if (tab.id.equals(activeTabId)) callbacks.onActiveTabUpdated(tab);
                 callbacks.onTabsChanged();
             }
@@ -330,7 +335,7 @@ final class BrowserTabManager {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 tab.progress = newProgress;
-                if (newProgress >= 35 && newProgress < 95 && tab.url != null && !tab.url.startsWith("https://app.local/")) {
+                if (newProgress >= 10 && newProgress < 95 && tab.url != null && !tab.url.startsWith("https://app.local/")) {
                     if (tab.adBlockEnabled) injectAssetScript(tab.webView, getAdCosmeticsJs());
                     injectAssetScript(tab.webView, getMediaHelperJs());
                 }

@@ -29,7 +29,7 @@ final class AdBlocker {
 
     private static final int MAX_RECENT_BLOCKS = 80;
     private static final Pattern FIRST_PARTY_AD_PATH = Pattern.compile(
-            "(/pagead/|/ptracking\\b|/api/stats/ads\\b|/get_midroll_info\\b|/ytcs/adinteraction\\b|/ytcs/adview\\b|/adserver/|/adunit/|/ads/adsby|/prebid[^/]*\\.js|/popunder[^/]*\\.js|/popads[^/]*\\.js)",
+            "(/pagead/|/ptracking\\b|/api/stats/ads\\b|/get_midroll_info\\b|/youtubei/v1/player/ad_break\\b|/ytcs/adinteraction\\b|/ytcs/adview\\b|/adserver/|/adunit/|/ads/adsby|/prebid[^/]*\\.js|/popunder[^/]*\\.js|/popads[^/]*\\.js)",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern THIRD_PARTY_AD_PATH = Pattern.compile(
@@ -220,6 +220,17 @@ final class AdBlocker {
             return emptyBlockedResponse(requestOrigin, allowHeaders);
         }
         String path = uri != null && uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
+        if (path.contains("/youtubei/v1/") || path.contains("/get_midroll_info")) {
+            byte[] json = "{}".getBytes(StandardCharsets.UTF_8);
+            return new WebResourceResponse(
+                    "application/json",
+                    "UTF-8",
+                    200,
+                    "OK",
+                    blockedHeaders(requestOrigin, allowHeaders),
+                    new ByteArrayInputStream(json)
+            );
+        }
         if (path.endsWith(".js") || path.contains(".js?")) {
             byte[] js = "/* blocked by Svaira */\n".getBytes(StandardCharsets.UTF_8);
             return new WebResourceResponse(
