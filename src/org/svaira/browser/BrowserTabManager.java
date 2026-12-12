@@ -80,6 +80,8 @@ final class BrowserTabManager {
         volatile boolean hasMediaElement = false;
         volatile boolean hasPlayingVideo = false;
         volatile boolean hasPlayingMedia = false;
+        volatile int videoWidth = 0;
+        volatile int videoHeight = 0;
         final AtomicInteger blockedCounter = new AtomicInteger(0);
         volatile int blockedCount = 0;
         String groupName = "";
@@ -243,15 +245,12 @@ final class BrowserTabManager {
                 String pageUrl = tab.url;
                 Map<String, String> reqHeaders = request.getRequestHeaders();
                 if ((pageUrl == null || START_PAGE_URL.equals(pageUrl)) && reqHeaders != null) {
-                    String ref = reqHeaders.get("Referer");
+                    String ref = findHeaderIgnoreCase(reqHeaders, "Referer");
                     if (ref != null && !ref.isEmpty()) pageUrl = ref;
                 }
                 if (tab.adBlockEnabled && !request.isForMainFrame() && adBlocker.shouldBlockRequest(uri, pageUrl)) {
                     tab.blockedCount = tab.blockedCounter.incrementAndGet();
-                    String reqOrigin = reqHeaders != null ? reqHeaders.get("Origin") : null;
-                    if ((reqOrigin == null || reqOrigin.isEmpty()) && reqHeaders != null) {
-                        reqOrigin = reqHeaders.get("origin");
-                    }
+                    String reqOrigin = findHeaderIgnoreCase(reqHeaders, "Origin");
                     if ((reqOrigin == null || reqOrigin.isEmpty()) && pageUrl != null && !pageUrl.isEmpty() && !START_PAGE_URL.equals(pageUrl)) {
                         try {
                             Uri pUri = Uri.parse(pageUrl);
@@ -261,7 +260,8 @@ final class BrowserTabManager {
                             }
                         } catch (Exception ignored) {}
                     }
-                    return adBlocker.blockedResponseFor(uri, reqOrigin);
+                    String reqAllowHeaders = findHeaderIgnoreCase(reqHeaders, "Access-Control-Request-Headers");
+                    return adBlocker.blockedResponseFor(uri, reqOrigin, reqAllowHeaders, request.getMethod());
                 }
                 return super.shouldInterceptRequest(view, request);
             }
@@ -275,6 +275,8 @@ final class BrowserTabManager {
                 tab.hasMediaElement = false;
                 tab.hasPlayingVideo = false;
                 tab.hasPlayingMedia = false;
+                tab.videoWidth = 0;
+                tab.videoHeight = 0;
                 applySiteSettingsForTab(tab, url);
                 if (tab.id.equals(activeTabId)) callbacks.onActiveTabUpdated(tab);
                 callbacks.onTabsChanged();
@@ -557,6 +559,8 @@ final class BrowserTabManager {
                                 active.hasMediaElement = st.optBoolean("hasVideo", false) || st.optBoolean("playing", false);
                                 active.hasPlayingVideo = st.optBoolean("playingVideo", false);
                                 active.hasPlayingMedia = st.optBoolean("playing", false);
+                                active.videoWidth = st.optInt("videoWidth", 0);
+                                active.videoHeight = st.optInt("videoHeight", 0);
                             }
                         }
                     } catch (Exception ignored) {}
@@ -573,6 +577,36 @@ final class BrowserTabManager {
                     null
             );
         }
+    }
+
+    void seekActiveMedia(int deltaSeconds) {
+        BrowserTab active = getActiveTab();
+        if (active != null) {
+            active.webView.evaluateJavascript(
+                    "window.__svairaSeekMedia && window.__svairaSeekMedia(" + deltaSeconds + ");",
+                    null
+            );
+        }
+    }
+
+    void setPipVisualMode(BrowserTab tab, boolean enabled) {
+        if (tab == null || tab.url == null || tab.url.startsWith("https://app.local/")) return;
+        tab.webView.evaluateJavascript(
+                "window.__svairaSetPipMode && window.__svairaSetPipMode(" + enabled + ");",
+                null
+        );
+    }
+
+    private static String findHeaderIgnoreCase(Map<String, String> headers, String target) {
+        if (headers == null || target == null) return null;
+        String exact = headers.get(target);
+        if (exact != null && !exact.isEmpty()) return exact;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && target.equalsIgnoreCase(entry.getKey())) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     boolean hasAnyBgPlayTab() {

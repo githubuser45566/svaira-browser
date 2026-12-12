@@ -4,7 +4,9 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
+import android.app.RemoteAction;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
@@ -13,12 +15,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -76,6 +80,9 @@ public class MainActivity extends Activity {
     private static final int REQ_RUNTIME_PERM = 1003;
 
     private static final String PREF_SETTINGS = "svaira_settings";
+    private static final String ACTION_PIP_REWIND = "org.svaira.browser.PIP_REWIND";
+    private static final String ACTION_PIP_TOGGLE = "org.svaira.browser.PIP_TOGGLE";
+    private static final String ACTION_PIP_FORWARD = "org.svaira.browser.PIP_FORWARD";
 
     private BrowserDatabase db;
     private AdBlocker adBlocker;
@@ -108,6 +115,8 @@ public class MainActivity extends Activity {
     private boolean panelVisible = false;
     private boolean inPipMode = false;
     private boolean lastAutoPipFlag = false;
+    private boolean lastPipPlayingState = false;
+    private String lastPipAspectKey = "";
     private boolean suppressSuggestWatch = false;
     private final List<SuggestionItem> currentSuggestions = new ArrayList<>();
     private final Handler mediaPollHandler = new Handler(Looper.getMainLooper());
@@ -142,6 +151,27 @@ public class MainActivity extends Activity {
                 tabManager.controlActiveMedia("pause");
                 BackgroundMediaService.stopService(MainActivity.this);
                 AppLogger.log("BGPlay", "Stopped background play from notification");
+            }
+        }
+    };
+
+    private final BroadcastReceiver pipActionReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || tabManager == null) return;
+            String act = intent.getAction();
+            if (ACTION_PIP_REWIND.equals(act)) {
+                tabManager.seekActiveMedia(-10);
+            } else if (ACTION_PIP_TOGGLE.equals(act)) {
+                tabManager.controlActiveMedia("toggle");
+                BrowserTabManager.BrowserTab t = tabManager.getActiveTab();
+                if (t != null) t.hasPlayingVideo = !t.hasPlayingVideo;
+                lastPipPlayingState = !lastPipPlayingState;
+                if (inPipMode && isPipSupportedDevice()) {
+                    try { setPictureInPictureParams(buildPipParams(false)); } catch (Throwable ignored) {}
+                }
+            } else if (ACTION_PIP_FORWARD.equals(act)) {
+                tabManager.seekActiveMedia(10);
             }
         }
     };
@@ -241,33 +271,12 @@ public class MainActivity extends Activity {
 
             @Override
             public void onShowCustomView(View view, WebChromeClient.CustomViewCallback cb) {
-                runOnUiThread(() -> {
-                    if (customVideoView != null) {
-                        cb.onCustomViewHidden();
-                        return;
-                    }
-                    customVideoView = view;
-                    customViewCallback = cb;
-                    customViewContainer.addView(view);
-                    customViewContainer.setVisibility(View.VISIBLE);
-                    updateAutoPipParams();
-                });
+                runOnUiThread(() -> enterVideoFullscreen(view, cb));
             }
 
             @Override
             public void onHideCustomView() {
-                runOnUiThread(() -> {
-                    if (customVideoView != null) {
-                        customViewContainer.removeView(customVideoView);
-                        customVideoView = null;
-                    }
-                    customViewContainer.setVisibility(View.GONE);
-                    if (customViewCallback != null) {
-                        customViewCallback.onCustomViewHidden();
-                        customViewCallback = null;
-                    }
-                    updateAutoPipParams();
-                });
+                runOnUiThread(() -> exitVideoFullscreen(true));
             }
 
             @Override
@@ -302,13 +311,19 @@ public class MainActivity extends Activity {
         IntentFilter bgFilter = new IntentFilter();
         bgFilter.addAction(BackgroundMediaService.BROADCAST_TOGGLE);
         bgFilter.addAction(BackgroundMediaService.BROADCAST_STOP);
+        IntentFilter pipFilter = new IntentFilter();
+        pipFilter.addAction(ACTION_PIP_REWIND);
+        pipFilter.addAction(ACTION_PIP_TOGGLE);
+        pipFilter.addAction(ACTION_PIP_FORWARD);
         if (Build.VERSION.SDK_INT >= 33) {
             // 0x2 = Context.RECEIVER_EXPORTED, 0x4 = Context.RECEIVER_NOT_EXPORTED (absent from API 30 compile jar)
             registerReceiver(downloadReceiver, dlFilter, 2);
             registerReceiver(bgMediaReceiver, bgFilter, 4);
+            registerReceiver(pipActionReceiver, pipFilter, 4);
         } else {
             registerReceiver(downloadReceiver, dlFilter);
             registerReceiver(bgMediaReceiver, bgFilter);
+            registerReceiver(pipActionReceiver, pipFilter);
         }
 
         boolean defaultBgPlay = getSharedPreferences(PREF_SETTINGS, MODE_PRIVATE).getBoolean("background_play", false);
@@ -944,10 +959,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (customVideoView != null) {
-            customViewContainer.removeView(customVideoView);
-            customVideoView = null;
-            customViewContainer.setVisibility(View.GONE);
-            if (customViewCallback != null) customViewCallback.onCustomViewHidden();
+            exitVideoFullscreen(true);
             return;
         }
         if (omniboxSuggestList.getVisibility() == View.VISIBLE) {
@@ -977,26 +989,137 @@ public class MainActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private void applyImmersiveSystemUi(boolean immersive) {
+        try {
+            View decor = getWindow() != null ? getWindow().getDecorView() : null;
+            if (decor == null) return;
+            if (immersive) {
+                decor.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                );
+            } else {
+                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void enterVideoFullscreen(View view, WebChromeClient.CustomViewCallback cb) {
+        if (customVideoView != null) {
+            if (cb != null) cb.onCustomViewHidden();
+            return;
+        }
+        closePanelView();
+        if (findBar != null) findBar.setVisibility(View.GONE);
+        if (omniboxSuggestList != null) omniboxSuggestList.setVisibility(View.GONE);
+        if (progressBar != null) progressBar.setVisibility(View.GONE);
+        if (bottomBar != null) bottomBar.setVisibility(View.GONE);
+        hideKeyboard();
+
+        customVideoView = view;
+        customViewCallback = cb;
+        customViewContainer.addView(
+                view,
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        );
+        customViewContainer.setVisibility(View.VISIBLE);
+        if (!inPipMode) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            applyImmersiveSystemUi(true);
+        }
+        AppLogger.log("Fullscreen", "Entered landscape video fullscreen");
+        updateAutoPipParams();
+    }
+
+    private void exitVideoFullscreen(boolean invokeCallback) {
+        if (customVideoView != null) {
+            customViewContainer.removeView(customVideoView);
+            customVideoView = null;
+        }
+        customViewContainer.setVisibility(View.GONE);
+        if (invokeCallback && customViewCallback != null) {
+            try { customViewCallback.onCustomViewHidden(); } catch (Throwable ignored) {}
+        }
+        customViewCallback = null;
+        if (!inPipMode) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            applyImmersiveSystemUi(false);
+        }
+        if (bottomBar != null) {
+            bottomBar.setVisibility(inPipMode ? View.GONE : View.VISIBLE);
+        }
+        AppLogger.log("Fullscreen", "Exited video fullscreen");
+        updateAutoPipParams();
+    }
+
     private boolean isPipSupportedDevice() {
         return Build.VERSION.SDK_INT >= 26
                 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private Rational computePipAspectRatio(BrowserTabManager.BrowserTab active) {
+        if (active != null && active.videoWidth > 0 && active.videoHeight > 0) {
+            double ratio = (double) active.videoWidth / (double) active.videoHeight;
+            if (ratio < 0.45) ratio = 0.45;
+            if (ratio > 2.35) ratio = 2.35;
+            return new Rational((int) Math.round(ratio * 100.0), 100);
+        }
+        return new Rational(16, 9);
+    }
+
+    private PictureInPictureParams buildPipParams(boolean autoEnter) {
+        BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
+        boolean isPlaying = customVideoView != null || (active != null && active.hasPlayingVideo);
+        PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                .setAspectRatio(computePipAspectRatio(active));
+        if (Build.VERSION.SDK_INT >= 26) {
+            List<RemoteAction> actions = new ArrayList<>();
+            int piFlags = Build.VERSION.SDK_INT >= 23
+                    ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent rewPi = PendingIntent.getBroadcast(this, 11, new Intent(ACTION_PIP_REWIND).setPackage(getPackageName()), piFlags);
+            PendingIntent togPi = PendingIntent.getBroadcast(this, 12, new Intent(ACTION_PIP_TOGGLE).setPackage(getPackageName()), piFlags);
+            PendingIntent fwdPi = PendingIntent.getBroadcast(this, 13, new Intent(ACTION_PIP_FORWARD).setPackage(getPackageName()), piFlags);
+            actions.add(new RemoteAction(Icon.createWithResource(this, android.R.drawable.ic_media_rew), "Rewind 10s", "Rewind 10 seconds", rewPi));
+            actions.add(new RemoteAction(
+                    Icon.createWithResource(this, isPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play),
+                    isPlaying ? "Pause" : "Play",
+                    isPlaying ? "Pause playback" : "Resume playback",
+                    togPi));
+            actions.add(new RemoteAction(Icon.createWithResource(this, android.R.drawable.ic_media_ff), "Forward 10s", "Forward 10 seconds", fwdPi));
+            builder.setActions(actions);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                builder.getClass().getMethod("setAutoEnterEnabled", boolean.class).invoke(builder, autoEnter);
+            } catch (Throwable ignored) {}
+        }
+        return builder.build();
     }
 
     private void updateAutoPipParams() {
         if (!isPipSupportedDevice()) return;
         BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
         boolean bgPlay = tabManager != null && (tabManager.isGlobalBackgroundPlay() || (active != null && active.backgroundPlay));
-        boolean autoEnter = !bgPlay && (customVideoView != null || (active != null && active.hasPlayingVideo));
-        if (autoEnter == lastAutoPipFlag) return;
+        boolean isPlaying = customVideoView != null || (active != null && active.hasPlayingVideo);
+        boolean autoEnter = !bgPlay && isPlaying;
+        Rational r = computePipAspectRatio(active);
+        String aspectKey = r.getNumerator() + ":" + r.getDenominator();
+        if (autoEnter == lastAutoPipFlag && isPlaying == lastPipPlayingState && aspectKey.equals(lastPipAspectKey)) {
+            return;
+        }
+        boolean armedChanged = (autoEnter != lastAutoPipFlag);
         lastAutoPipFlag = autoEnter;
+        lastPipPlayingState = isPlaying;
+        lastPipAspectKey = aspectKey;
         try {
-            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
-                    .setAspectRatio(new Rational(16, 9));
-            if (Build.VERSION.SDK_INT >= 31) {
-                builder.getClass().getMethod("setAutoEnterEnabled", boolean.class).invoke(builder, autoEnter);
-            }
-            setPictureInPictureParams(builder.build());
-            AppLogger.log("PiP", "Auto-PiP armed=" + autoEnter);
+            setPictureInPictureParams(buildPipParams(autoEnter));
+            if (armedChanged) AppLogger.log("PiP", "Auto-PiP armed=" + autoEnter);
         } catch (Throwable ignored) {}
     }
 
@@ -1012,15 +1135,25 @@ public class MainActivity extends Activity {
             if (progressBar != null) progressBar.setVisibility(View.GONE);
             if (bottomBar != null) bottomBar.setVisibility(View.GONE);
             hideKeyboard();
-            PictureInPictureParams params = new PictureInPictureParams.Builder()
-                    .setAspectRatio(new Rational(16, 9))
-                    .build();
             inPipMode = true;
+            BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
+            if (active != null) {
+                active.webView.keepAliveInBackground = true;
+                active.webView.onResume();
+                if (customVideoView == null) {
+                    tabManager.setPipVisualMode(active, true);
+                }
+            }
             AppLogger.log("PiP", "enterPictureInPictureMode requested");
-            enterPictureInPictureMode(params);
+            enterPictureInPictureMode(buildPipParams(false));
         } catch (Exception e) {
             inPipMode = false;
-            if (bottomBar != null) bottomBar.setVisibility(View.VISIBLE);
+            BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
+            if (active != null && tabManager != null) {
+                active.webView.keepAliveInBackground = active.backgroundPlay || tabManager.isGlobalBackgroundPlay();
+                tabManager.setPipVisualMode(active, false);
+            }
+            if (bottomBar != null && customVideoView == null) bottomBar.setVisibility(View.VISIBLE);
             AppLogger.log("PiP", "Failed to enter PiP: " + e.getMessage());
             Toast.makeText(this, "Could not enter PiP mode", Toast.LENGTH_SHORT).show();
         }
@@ -1058,15 +1191,31 @@ public class MainActivity extends Activity {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPipMode = isInPictureInPictureMode;
         if (bottomBar != null) {
-            bottomBar.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
+            bottomBar.setVisibility((isInPictureInPictureMode || customVideoView != null) ? View.GONE : View.VISIBLE);
         }
+        BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
         if (isInPictureInPictureMode) {
             closePanelView();
             if (findBar != null) findBar.setVisibility(View.GONE);
+            if (omniboxSuggestList != null) omniboxSuggestList.setVisibility(View.GONE);
             if (progressBar != null) progressBar.setVisibility(View.GONE);
-        } else if (tabManager != null) {
-            BrowserTabManager.BrowserTab active = tabManager.getActiveTab();
-            if (active != null) active.webView.onResume();
+            hideKeyboard();
+            if (active != null && tabManager != null) {
+                active.webView.keepAliveInBackground = true;
+                active.webView.onResume();
+                if (customVideoView == null) {
+                    tabManager.setPipVisualMode(active, true);
+                }
+            }
+        } else {
+            if (active != null && tabManager != null) {
+                active.webView.keepAliveInBackground = active.backgroundPlay || tabManager.isGlobalBackgroundPlay();
+                tabManager.setPipVisualMode(active, false);
+            }
+            if (customVideoView != null) {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                applyImmersiveSystemUi(true);
+            }
         }
         AppLogger.log("PiP", "onPictureInPictureModeChanged: " + isInPictureInPictureMode);
     }
@@ -1075,10 +1224,20 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         inPipMode = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
-        if (bottomBar != null && !inPipMode) bottomBar.setVisibility(View.VISIBLE);
+        if (bottomBar != null) {
+            bottomBar.setVisibility((inPipMode || customVideoView != null) ? View.GONE : View.VISIBLE);
+        }
+        if (customVideoView != null && !inPipMode) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            applyImmersiveSystemUi(true);
+        }
         if (tabManager != null) {
             BrowserTabManager.BrowserTab active = tabManager.getActiveTab();
-            if (active != null) active.webView.onResume();
+            if (active != null) {
+                active.webView.keepAliveInBackground = inPipMode || active.backgroundPlay || tabManager.isGlobalBackgroundPlay();
+                active.webView.onResume();
+                if (!inPipMode) tabManager.setPipVisualMode(active, false);
+            }
         }
         BackgroundMediaService.stopService(this);
         mediaPollHandler.removeCallbacks(mediaPollRunnable);
@@ -1106,10 +1265,32 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        inPipMode = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
+        boolean keepBg = tabManager != null && tabManager.hasAnyBgPlayTab();
+        BrowserTabManager.BrowserTab active = tabManager != null ? tabManager.getActiveTab() : null;
+        if (!inPipMode && active != null && tabManager != null) {
+            tabManager.setPipVisualMode(active, false);
+            if (!keepBg) {
+                active.webView.keepAliveInBackground = false;
+                tabManager.controlActiveMedia("pause");
+                active.webView.onPause();
+            } else {
+                active.webView.keepAliveInBackground = true;
+                active.webView.onResume();
+                BackgroundMediaService.startOrUpdate(this, active.title, true);
+            }
+        }
+        AppLogger.log("Lifecycle", "onStop (pip=" + inPipMode + ", bgPlay=" + keepBg + ")");
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         mediaPollHandler.removeCallbacks(mediaPollRunnable);
         try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(bgMediaReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(pipActionReceiver); } catch (Exception ignored) {}
         BackgroundMediaService.stopService(this);
         if (appUpdater != null) appUpdater.destroy();
         if (aiClient != null) aiClient.cancelAll();

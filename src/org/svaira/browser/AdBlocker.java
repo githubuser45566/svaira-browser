@@ -29,7 +29,7 @@ final class AdBlocker {
 
     private static final int MAX_RECENT_BLOCKS = 80;
     private static final Pattern FIRST_PARTY_AD_PATH = Pattern.compile(
-            "(/pagead/|/ptracking\\b|/api/stats/ads\\b|/get_midroll_info\\b|/ytcs/adinteraction\\b|/adserver/|/adunit/|/ads/adsby|/prebid[^/]*\\.js|/popunder[^/]*\\.js|/popads[^/]*\\.js)",
+            "(/pagead/|/ptracking\\b|/api/stats/ads\\b|/get_midroll_info\\b|/ytcs/adinteraction\\b|/ytcs/adview\\b|/adserver/|/adunit/|/ads/adsby|/prebid[^/]*\\.js|/popunder[^/]*\\.js|/popads[^/]*\\.js)",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern THIRD_PARTY_AD_PATH = Pattern.compile(
@@ -171,20 +171,32 @@ final class AdBlocker {
         return false;
     }
 
-    private static Map<String, String> blockedHeaders(String requestOrigin) {
+    private static final String DEFAULT_ALLOW_HEADERS =
+            "x-goog-visitor-id, x-youtube-client-name, x-youtube-client-version, x-goog-authuser, x-origin, authorization, content-type, x-requested-with";
+
+    private static Map<String, String> blockedHeaders(String requestOrigin, String allowHeaders) {
         Map<String, String> headers = new HashMap<>();
         headers.put("X-Svaira-Blocked", "1");
         String safeOrigin = sanitizeOrigin(requestOrigin);
+        String safeAllowHeaders = sanitizeAllowHeaders(allowHeaders);
         if (!safeOrigin.isEmpty()) {
             headers.put("Access-Control-Allow-Origin", safeOrigin);
             headers.put("Access-Control-Allow-Credentials", "true");
-            headers.put("Vary", "Origin");
+            headers.put("Vary", "Origin, Access-Control-Request-Headers");
+            headers.put("Access-Control-Allow-Headers", safeAllowHeaders.isEmpty() ? DEFAULT_ALLOW_HEADERS : safeAllowHeaders);
         } else {
             headers.put("Access-Control-Allow-Origin", "*");
+            headers.put("Access-Control-Allow-Headers", safeAllowHeaders.isEmpty() ? "*" : safeAllowHeaders);
         }
-        headers.put("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        headers.put("Access-Control-Allow-Headers", "*");
+        headers.put("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+        headers.put("Access-Control-Max-Age", "86400");
         return Collections.unmodifiableMap(headers);
+    }
+
+    private static String sanitizeAllowHeaders(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replace('\r', ' ').replace('\n', ' ').trim();
+        return cleaned.isEmpty() ? "" : cleaned + ", " + DEFAULT_ALLOW_HEADERS;
     }
 
     private static String sanitizeOrigin(String origin) {
@@ -196,10 +208,17 @@ final class AdBlocker {
     }
 
     WebResourceResponse blockedResponseFor(Uri uri) {
-        return blockedResponseFor(uri, null);
+        return blockedResponseFor(uri, null, null, "GET");
     }
 
     WebResourceResponse blockedResponseFor(Uri uri, String requestOrigin) {
+        return blockedResponseFor(uri, requestOrigin, null, "GET");
+    }
+
+    WebResourceResponse blockedResponseFor(Uri uri, String requestOrigin, String allowHeaders, String method) {
+        if ("OPTIONS".equalsIgnoreCase(method)) {
+            return emptyBlockedResponse(requestOrigin, allowHeaders);
+        }
         String path = uri != null && uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
         if (path.endsWith(".js") || path.contains(".js?")) {
             byte[] js = "/* blocked by Svaira */\n".getBytes(StandardCharsets.UTF_8);
@@ -208,7 +227,7 @@ final class AdBlocker {
                     "UTF-8",
                     200,
                     "OK",
-                    blockedHeaders(requestOrigin),
+                    blockedHeaders(requestOrigin, allowHeaders),
                     new ByteArrayInputStream(js)
             );
         }
@@ -218,24 +237,24 @@ final class AdBlocker {
                     "UTF-8",
                     200,
                     "OK",
-                    blockedHeaders(requestOrigin),
+                    blockedHeaders(requestOrigin, allowHeaders),
                     new ByteArrayInputStream(new byte[0])
             );
         }
-        return emptyBlockedResponse(requestOrigin);
+        return emptyBlockedResponse(requestOrigin, allowHeaders);
     }
 
     WebResourceResponse emptyBlockedResponse() {
-        return emptyBlockedResponse(null);
+        return emptyBlockedResponse(null, null);
     }
 
-    WebResourceResponse emptyBlockedResponse(String requestOrigin) {
+    WebResourceResponse emptyBlockedResponse(String requestOrigin, String allowHeaders) {
         return new WebResourceResponse(
                 "text/plain",
                 "UTF-8",
                 204,
                 "No Content",
-                blockedHeaders(requestOrigin),
+                blockedHeaders(requestOrigin, allowHeaders),
                 new ByteArrayInputStream(new byte[0])
         );
     }

@@ -187,15 +187,22 @@ test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App Gi
     const panelJs = fs.readFileSync(path.join(ROOT, 'assets/ui/panel.js'), 'utf8');
 
     const cosmeticsJs = fs.readFileSync(path.join(ROOT, 'assets/inject/ad_cosmetics.js'), 'utf8');
+    const mediaJs = fs.readFileSync(path.join(ROOT, 'assets/inject/media_helper.js'), 'utf8');
     assert.ok(adBlockJava.includes('Access-Control-Allow-Origin'));
     assert.ok(adBlockJava.includes('Access-Control-Allow-Credentials'), 'Echo Origin with credentials allowed');
+    assert.ok(adBlockJava.includes('x-goog-visitor-id'), 'Allow YouTube visitor header in CORS preflight');
+    assert.ok(adBlockJava.includes('/ytcs/adview'), 'Block YouTube adview telemetry');
     assert.ok(!adBlockJava.includes('&ctier=l&'), 'Do not block normal YouTube SABR ctier=L chunks');
     assert.ok(adBlockJava.includes('/ytcs/adinteraction'), 'Block YouTube adinteraction telemetry');
-    assert.ok(tabMgrJava.includes('reqHeaders.get("Origin")'), 'Pass request Origin header to AdBlocker');
+    assert.ok(tabMgrJava.includes('findHeaderIgnoreCase(reqHeaders, "Origin")'), 'Pass request Origin header cleanly to AdBlocker');
+    assert.ok(tabMgrJava.includes('Access-Control-Request-Headers') && tabMgrJava.includes('setPipVisualMode'));
+    assert.ok(mediaJs.includes('__svairaSetPipMode') && mediaJs.includes('__svairaSeekMedia'));
     assert.ok(loggerJava.includes('lastDedupeKey'));
     assert.ok(tabMgrJava.includes('doUpdateVisitedHistory') && tabMgrJava.includes('hasMediaElement'));
     assert.ok(mainJava.includes('setAutoEnterEnabled') && mainJava.includes('updateAutoPipParams'));
-    assert.ok(mainJava.includes('!bgPlay && (customVideoView != null'), 'Background Play takes precedence over Auto-PiP');
+    assert.ok(mainJava.includes('SCREEN_ORIENTATION_SENSOR_LANDSCAPE') && mainJava.includes('enterVideoFullscreen'));
+    assert.ok(mainJava.includes('RemoteAction') && mainJava.includes('ACTION_PIP_TOGGLE') && mainJava.includes('onStop()'));
+    assert.ok(mainJava.includes('!bgPlay && isPlaying'), 'Background Play takes precedence over Auto-PiP');
     assert.ok(mainJava.includes('6000L'));
     assert.ok(cosmeticsJs.includes('__svairaSweepAds') && cosmeticsJs.includes('#movie_player'));
 
