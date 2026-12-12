@@ -561,6 +561,34 @@
 
     // Settings
     var settingsCache = {};
+    var PROVIDER_API_PAGES = {
+        gemini: { label: '🔑 Get Gemini API Key (aistudio.google.com) ↗', url: 'https://aistudio.google.com/app/apikey' },
+        openai: { label: '🔑 Get OpenAI API Key (platform.openai.com) ↗', url: 'https://platform.openai.com/api-keys' },
+        anthropic: { label: '🔑 Get Claude API Key (console.anthropic.com) ↗', url: 'https://console.anthropic.com/settings/keys' },
+        openrouter: { label: '🔑 Get OpenRouter API Key (openrouter.ai) ↗', url: 'https://openrouter.ai/keys' },
+        custom: { label: '🔑 Get Groq / Compatible Key (console.groq.com) ↗', url: 'https://console.groq.com/keys' }
+    };
+
+    function syncProviderApiLink(prov) {
+        var linkEl = byId('providerApiLink');
+        if (!linkEl) return;
+        var info = PROVIDER_API_PAGES[prov] || PROVIDER_API_PAGES.gemini;
+        var targetUrl = info.url;
+        var label = info.label;
+        if (prov === 'custom') {
+            var customRaw = (byId('setCustomUrlInput').value || '').trim();
+            if (/^https?:\/\/[^/]+/i.test(customRaw)) {
+                try {
+                    var parsed = new URL(customRaw);
+                    targetUrl = parsed.origin;
+                    label = '🔑 Open Custom Provider (' + parsed.host + ') ↗';
+                } catch (_) {}
+            }
+        }
+        linkEl.setAttribute('href', targetUrl);
+        linkEl.textContent = label;
+    }
+
     function syncModelFieldForProvider(prov) {
         byId('customUrlWrap').style.display = (prov === 'custom') ? 'block' : 'none';
         var defaults = {
@@ -573,6 +601,7 @@
         byId('setModelInput').value = defaults[prov] || '';
         var masked = (settingsCache.maskedKeys && settingsCache.maskedKeys[prov]) || '';
         byId('maskedKeyBadge').textContent = masked ? ('Saved: ' + masked) : 'Not set';
+        syncProviderApiLink(prov);
     }
 
     function loadSettingsForm() {
@@ -646,6 +675,16 @@
 
     byId('setProvider').onchange = function () {
         syncModelFieldForProvider(byId('setProvider').value);
+    };
+    byId('setCustomUrlInput').oninput = function () {
+        if (byId('setProvider').value === 'custom') syncProviderApiLink('custom');
+    };
+    byId('providerApiLink').onclick = function (e) {
+        e.preventDefault();
+        var url = this.getAttribute('href') || '';
+        if (!url || !bridge) return;
+        if (bridge.createTab) bridge.createTab(url, false);
+        else if (bridge.openUrl) bridge.openUrl(url);
     };
 
     function persistSettingsForm() {

@@ -212,5 +212,7 @@ test('7. CORS AdBlock Stubs, Auto-PiP Gesture Reflection, Log Dedupe & In-App Gi
     assert.ok(updaterJava.includes('isNewerVersion'));
     assert.ok(mainJava.includes('checkForAppUpdate') && mainJava.includes('downloadAppUpdate'));
     assert.ok(panelHtml.includes('id="btnCheckUpdate"') && panelHtml.includes('id="btnInstallUpdate"'));
+    assert.ok(panelHtml.includes('id="providerApiLink"') && panelJs.includes('PROVIDER_API_PAGES'));
+    assert.ok(panelJs.includes('https://aistudio.google.com/app/apikey') && panelJs.includes('https://platform.openai.com/api-keys'));
     assert.ok(panelJs.includes('triggerUpdateCheck') && panelJs.includes('onAppUpdateChecked'));
 });
