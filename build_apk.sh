@@ -31,7 +31,7 @@ if [ -n "${SVAIRA_KEYSTORE:-}" ]; then
 fi
 
 echo "=========================================================="
-echo "Svaira Standalone Android APK Builder (v1.0.0)"
+echo "Svaira Standalone Android APK Builder (v1.0.1)"
 echo "Your Web. Your Rules."
 echo "Build Mode: ${SIGN_MODE}-signed APK"
 echo "Work Dir  : $APP_DIR"
